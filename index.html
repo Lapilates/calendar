@@ -615,7 +615,8 @@ async function loadEvents(from, to) {
 }
 const cat = (id) => S.categories.find((c) => c.id === id) || { id: 0, name: '未分類', color: '#A0AEC0', icon: '📌' };
 const isTrainee = (e) => /^train(ing|ee)-/.test(String(e.series_id || ''));
-const isNotion = (e) => String(e.series_id || '').startsWith('notion-');
+const isNotion = (e) => /^notionx?-/.test(String(e.series_id || ''));
+const isNotionEdited = (e) => String(e.series_id || '').startsWith('notionx-');
 const visible = (evs) => evs.filter((e) => !S.hidden.has(e.category_id || 0));
 const sortEv = (a, b) => a.start_date.localeCompare(b.start_date) || (b.all_day - a.all_day) || (a.start_time || '').localeCompare(b.start_time || '') || a.id - b.id;
 const onDate = (evs, ds) => evs.filter((e) => e.start_date <= ds && e.end_date >= ds).sort(sortEv);
@@ -1021,7 +1022,7 @@ async function renderMonth(arg) {
 function chip(e, ds) {
   const c = cat(e.category_id);
   const cont = e.start_date < ds && parseD(ds).getDay() !== 0;
-  return `<div class="chip ${cont ? 'cont' : ''}" style="--c:${c.color}" data-eid="${e.id}" data-from="${ds}" ${isAdmin() && !isNotion(e) ? 'draggable="true"' : ''}
+  return `<div class="chip ${cont ? 'cont' : ''}" style="--c:${c.color}" data-eid="${e.id}" data-from="${ds}" ${isAdmin() ? 'draggable="true"' : ''}
     title="${esc(fmtWhen(e) + ' ' + e.title)}">${e.important ? '<span class="star">★</span>' : ''}${cont ? '→ ' : ''}${!e.all_day && !cont ? `<span class="t">${e.start_time}</span>` : ''}${esc(e.title)}</div>`;
 }
 function bindDrag(root) {
@@ -1082,16 +1083,16 @@ function openDetail(e) {
   const m = openModal(`${mh(`${e.important ? '<span class="star">★</span> ' : ''}${esc(e.title)}`)}
     <div class="modal-b">
       <div class="detail-head" style="--c:${c.color}">
-        <span class="detail-cat">${esc(c.icon)} ${esc(c.name)}</span>${e.important ? ' <span class="detail-cat">⭐ 重要</span>' : ''}${isNotion(e) ? ' <span class="detail-cat">📥 Notion</span>' : isTrainee(e) ? ' <span class="detail-cat">🌱 新人研修</span>' : e.series_id ? ' <span class="detail-cat">🔁 繰り返し</span>' : ''}
+        <span class="detail-cat">${esc(c.icon)} ${esc(c.name)}</span>${e.important ? ' <span class="detail-cat">⭐ 重要</span>' : ''}${isNotion(e) ? ` <span class="detail-cat">📥 Notion${isNotionEdited(e) ? '（編集済み）' : ''}</span>` : isTrainee(e) ? ' <span class="detail-cat">🌱 新人研修</span>' : e.series_id ? ' <span class="detail-cat">🔁 繰り返し</span>' : ''}
         <div class="detail-when">🕒 ${esc(fmtWhen(e))}</div>
       </div>
       ${rows.length ? `<dl class="dl">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>` : '<div class="hint">詳細情報はありません</div>'}
       ${isAdmin() ? `<div class="meta-line">作成: ${esc(e.created_by)}・最終更新: ${esc(e.updated_by)}（${new Date(e.updated_at).toLocaleString('ja-JP')}）</div>` : ''}
     </div>
-    <div class="modal-f">${isAdmin() && isNotion(e) ? `<span class="hint" style="margin-right:auto">📥 Notion から取り込んだ予定です。変更は Notion で行ってください。</span><button class="btn ghost" data-close>閉じる</button>`
-      : isAdmin() ? `<div class="left"><button class="btn danger sm" id="d-del">🗑️ 削除</button><button class="btn sm" id="d-dup">📋 複製</button></div>
+    ${isAdmin() && isNotion(e) ? `<p class="hint" style="margin:0 22px">${isNotionEdited(e) ? '📥 Notion から取り込んだ予定を、この画面で編集しています。Notion 側の変更はこの予定には反映されません。' : '📥 Notion から取り込んだ予定です。ここで編集・移動すると、以後は Notion からは上書きされません。'}</p>` : ''}
+    <div class="modal-f">${isAdmin() ? `<div class="left"><button class="btn danger sm" id="d-del">🗑️ 削除</button><button class="btn sm" id="d-dup">📋 複製</button></div>
       <button class="btn primary" id="d-edit">✏️ 編集</button>` : `<button class="btn ghost" data-close>閉じる</button>`}</div>`);
-  if (!isAdmin() || isNotion(e)) return;
+  if (!isAdmin()) return;
   $('#d-edit', m.el).addEventListener('click', () => { m.close(); openEventForm(e); });
   $('#d-dup', m.el).addEventListener('click', () => {
     m.close();
@@ -1550,8 +1551,8 @@ async function renderNotionCard(card) {
   const when = n.last_sync ? new Date(n.last_sync).toLocaleString('ja-JP') : '未実行';
   card.innerHTML = `<h2><span class="em">📥</span>Notion からの取り込み</h2>
     ${n.enabled ? `<p style="margin-top:-6px"><span class="status ok">🔄 連携中（1時間ごとに自動で取り込み）</span></p>
-      <p class="hint">Notion の「年間スケジュール」の予定を、このカレンダーに取り込んでいます。取り込んだ予定は Notion 側で編集してください（ここでは編集できません）。<br>
-      最終取り込み：${esc(when)}・${n.events}件${n.error ? `<br><span style="color:var(--red)">⚠️ 前回の取り込みでエラー：${esc(n.error)}</span>` : ''}</p>
+      <p class="hint">Notion の「年間スケジュール」の予定を、このカレンダーに取り込んでいます。取り込んだ予定はこの画面でも編集・移動・削除でき、その予定は以後 Notion からは上書きされません。<br>
+      最終取り込み：${esc(when)}・${n.events}件（うち画面で編集済み${n.edited || 0}件・画面で削除${n.deleted || 0}件）${n.error ? `<br><span style="color:var(--red)">⚠️ 前回の取り込みでエラー：${esc(n.error)}</span>` : ''}</p>
       <div class="row" style="gap:8px"><a class="btn sm" href="${esc(n.site)}" target="_blank" rel="noopener">Notion を開く</a><button class="btn sm primary" id="notion-sync">今すぐ取り込む</button>
       <button class="btn sm danger" id="notion-detach">連携を解除（管理ページへ移行）</button></div>`
     : `<p style="margin-top:-6px"><span class="status ng">⏹ 連携は解除済み</span></p><p class="hint">Notion から取り込んだ予定は、通常の予定としてこのカレンダーで編集できます。</p>`}`;
