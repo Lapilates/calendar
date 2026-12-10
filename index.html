@@ -374,7 +374,7 @@ main { max-width: 1280px; margin: 0 auto; padding: 20px 16px 40px; }
 .cat-row .acts { display: flex; gap: 4px; }
 .hist-item { border-bottom: 1px solid var(--line); padding: 12px 0; }
 .hist-top { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 14px; }
-.act { font-size: 11px; font-weight: 800; padding: 2px 10px; border-radius: 999px; }
+.act { font-size: 11px; font-weight: 800; padding: 2px 10px; border-radius: 999px; white-space: nowrap; display: inline-block; }
 .act.create { background: #DDF7EC; color: #1B9E6E; }
 .act.update { background: var(--sky-soft); color: var(--sky-deep); }
 .act.delete { background: #FFE5E8; color: var(--red); }
@@ -490,6 +490,27 @@ details summary { cursor: pointer; font-size: 12px; color: var(--sky-deep); font
 
 .legend .lg-edit { background: #fff; border: 2px dashed var(--line); color: var(--ink-2); text-decoration: none; }
 .legend .lg-edit:hover { border-color: var(--sky); color: var(--sky-deep); }
+
+/* スタッフ実績 */
+.prog { display: flex; align-items: center; gap: 10px; margin: 4px 0 8px; }
+.prog-bar { flex: 1; height: 14px; background: var(--sky-soft); border-radius: 999px; overflow: hidden; }
+.prog-bar i { display: block; height: 100%; background: linear-gradient(90deg, #7ED9A6, #4FC3F7); border-radius: 999px; transition: width .4s; }
+.prog.sm { margin: 6px 0 0; max-width: 320px; }
+.prog.sm .prog-bar { height: 8px; }
+.metric-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 0 12px; }
+.metric-grid label .act { margin-left: 4px; }
+.sub-h { font-size: 15px; margin: 18px 0 8px; }
+.table-wrap { overflow-x: auto; }
+.mtable { width: 100%; border-collapse: collapse; font-size: 13px; }
+.mtable th, .mtable td { padding: 7px 8px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; position: relative; }
+.mtable th:first-child, .mtable td:first-child { text-align: left; }
+.mtable th { color: var(--muted); font-weight: 700; }
+.mtable td span { position: relative; }
+.mtable td .mbar { position: absolute; left: 4px; top: 50%; height: 60%; transform: translateY(-50%); width: calc(var(--w) * .9); background: var(--sky-soft); border-radius: 6px; }
+.mtable td.nv { color: var(--muted); }
+.mtable tr.sum td { font-weight: 800; border-top: 2px solid var(--line); }
+.def-row { grid-template-columns: minmax(0, 1fr) 90px auto; }
+@media (max-width: 640px) { .def-row { grid-template-columns: minmax(0, 1fr) 80px; } }
 
   </style>
 </head>
@@ -659,7 +680,9 @@ const confirmBox = (title, msg, label = '削除する') => choose(title, msg, [{
 
 // ---------- ログイン ----------
 function renderLogin(mode = 'staff') {
-  if (S.publicView) mode = 'admin';
+  if (S.publicView && mode === 'staff') mode = 'member';
+  const modes = (S.publicView ? [] : [['staff', '👀 閲覧']]).concat([['member', '👤 スタッフ'], ['admin', '🔑 管理者']]);
+  const withId = mode !== 'staff';
   closeAll();
   stopPolling();
   const title = S.settings.app_title || '年間スケジュール';
@@ -670,16 +693,14 @@ function renderLogin(mode = 'staff') {
       <div class="login-logo">🗓️</div>
       <h1>${esc(title)}</h1>
       <p class="sub">会社の年間スケジュールをみんなでチェック！</p>
-      ${S.publicView ? '<p class="sub" style="margin-top:-12px">🔑 管理者ログイン</p>' : `<div class="seg" role="tablist">
-        <button class="${mode === 'staff' ? 'on' : ''}" data-mode="staff">👀 スタッフ</button>
-        <button class="${mode === 'admin' ? 'on' : ''}" data-mode="admin">🔑 管理者</button>
-      </div>`}
+      <div class="seg" role="tablist">${modes.map(([k, l]) => `<button class="${mode === k ? 'on' : ''}" data-mode="${k}">${l}</button>`).join('')}</div>
+      ${mode === 'member' ? '<p class="hint" style="margin:-8px 0 12px">管理者から受け取ったログインIDで、自分の研修・実績を確認できます</p>' : ''}
       <form id="login-form" autocomplete="on">
-        ${mode === 'admin' ? `<div class="field"><label for="lu">ユーザー名</label><input class="input" id="lu" name="username" autocomplete="username" required></div>` : ''}
-        <div class="field"><label for="lp">${mode === 'admin' ? 'パスワード' : '閲覧用パスワード'}</label>
+        ${withId ? `<div class="field"><label for="lu">${mode === 'admin' ? 'ユーザー名' : 'ログインID'}</label><input class="input" id="lu" name="username" autocomplete="username" required></div>` : ''}
+        <div class="field"><label for="lp">${withId ? 'パスワード' : '閲覧用パスワード'}</label>
           <input class="input" id="lp" type="password" name="password" autocomplete="${mode === 'admin' ? 'current-password' : 'current-password'}" required></div>
         <div class="err" id="login-err"></div>
-        <button class="btn ${mode === 'admin' ? 'pink' : 'primary'}" type="submit">${mode === 'admin' ? '管理者としてログイン' : 'カレンダーを見る'}</button>
+        <button class="btn ${mode === 'admin' ? 'pink' : 'primary'}" type="submit">${mode === 'admin' ? '管理者としてログイン' : mode === 'member' ? 'ログイン' : 'カレンダーを見る'}</button>
       </form>
       ${S.publicView ? '<button class="btn ghost sm" id="to-cal" style="margin-top:14px;width:auto">← カレンダーに戻る</button>' : ''}
       ${S.setupOpen ? '<button class="btn ghost sm" id="to-setup" style="margin-top:14px;width:auto">🔑 初期設定コードをお持ちの方</button>' : ''}
@@ -688,7 +709,7 @@ function renderLogin(mode = 'staff') {
   $$('[data-mode]').forEach((b) => b.addEventListener('click', () => renderLogin(b.dataset.mode)));
   $('#to-setup')?.addEventListener('click', renderSetup);
   $('#to-cal')?.addEventListener('click', () => boot());
-  $(mode === 'admin' ? '#lu' : '#lp').focus();
+  $(withId ? '#lu' : '#lp').focus();
   $('#login-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const fd = Object.fromEntries(new FormData(e.target));
@@ -728,6 +749,7 @@ async function reloadBootstrap() {
 
 function renderShell() {
   const nav = [['home', '🏠', 'ホーム'], ['year', '🗓️', '年間'], ['month', '📅', '月間'], ['search', '🔍', '検索']];
+  if (S.me.member) nav.push(['mine', '📊', 'マイ実績']);
   if (isAdmin()) nav.push(['admin', '⚙️', '管理']);
   $('#app').innerHTML = `
   <header class="topbar"><div class="topbar-in">
@@ -736,8 +758,8 @@ function renderShell() {
     <div class="top-right">
       ${isAdmin() ? `<span class="role-badge admin">🔑 ${esc(S.me.name)}</span>
         <button class="btn icon ghost bell" id="bell" aria-label="通知">🔔<span class="dot" hidden></span></button>
-        <button class="btn sm pink" id="quick-add">＋<span class="nl-add"> 予定</span></button>` : `<span class="role-badge">👀 閲覧モード</span>`}
-      ${S.me.guest ? '<button class="btn sm ghost" id="admin-login" title="管理者ログイン">🔑<span class="nl-add"> 管理者</span></button>' : '<button class="btn icon ghost" id="logout" aria-label="ログアウト" title="ログアウト">🚪</button>'}
+        <button class="btn sm pink" id="quick-add">＋<span class="nl-add"> 予定</span></button>` : S.me.member ? `<span class="role-badge">👤 ${esc(S.me.name)}</span>` : `<span class="role-badge">👀 閲覧モード</span>`}
+      ${S.me.guest ? '<button class="btn sm ghost" id="admin-login" title="ログイン">🔑<span class="nl-add"> ログイン</span></button>' : '<button class="btn icon ghost" id="logout" aria-label="ログアウト" title="ログアウト">🚪</button>'}
     </div>
   </div></header>
   <main id="view"></main>`;
@@ -749,7 +771,7 @@ function renderShell() {
     S.me = null; S.cache.clear();
     if (S.publicView) boot(); else renderLogin();
   });
-  $('#admin-login')?.addEventListener('click', () => renderLogin('admin'));
+  $('#admin-login')?.addEventListener('click', () => renderLogin('member'));
   $('#bell')?.addEventListener('click', openBell);
   $('#quick-add')?.addEventListener('click', () => openEventForm({ start_date: S.curDate || today() }));
 }
@@ -769,7 +791,7 @@ function route() {
   S.view = view;
   const v = $('#view');
   if (!v) return;
-  const run = { home: renderHome, year: () => renderYear(Number(arg) || new Date().getFullYear()), month: () => renderMonth(arg), search: renderSearch, admin: () => (isAdmin() ? renderAdmin(arg || 'training', arg2) : navigate('#/home')) }[view] || renderHome;
+  const run = { home: renderHome, year: () => renderYear(Number(arg) || new Date().getFullYear()), month: () => renderMonth(arg), search: renderSearch, mine: () => (S.me.member ? renderMine() : navigate('#/home')), admin: () => (isAdmin() ? renderAdmin(arg || 'training', arg2) : navigate('#/home')) }[view] || renderHome;
   Promise.resolve(run()).catch((e) => toast(e.message, true));
 }
 let rerenderTimer;
@@ -1303,12 +1325,12 @@ async function renderSearch() {
 
 // ---------- 管理 ----------
 async function renderAdmin(tab) {
-  const tabs = [['training', '🌱 新人研修'], ['categories', '🎨 カテゴリー'], ['notices', '📣 お知らせ'], ['admins', '👥 管理者'], ['history', '🕘 変更履歴'], ['settings', '🔔 通知・設定'], ['data', '💾 データ']];
+  const tabs = [['training', '🌱 新人研修'], ['categories', '🎨 カテゴリー'], ['notices', '📣 お知らせ'], ['staff', '👤 スタッフ実績'], ['admins', '👥 管理者'], ['history', '🕘 変更履歴'], ['settings', '🔔 通知・設定'], ['data', '💾 データ']];
   const v = $('#view');
   v.innerHTML = `<h1 class="page-title">⚙️ 管理メニュー</h1>
     <nav class="tabs">${tabs.map(([k, l]) => `<a href="#/admin/${k}" class="${k === tab ? 'on' : ''}">${l}</a>`).join('')}</nav><div id="admin-body"></div>`;
   const body = $('#admin-body');
-  await ({ training: adminTraining, categories: adminCategories, notices: adminNotices, admins: adminAdmins, history: adminHistory, settings: adminSettings, data: adminData }[tab] || adminCategories)(body);
+  await ({ training: adminTraining, categories: adminCategories, notices: adminNotices, staff: adminStaff, admins: adminAdmins, history: adminHistory, settings: adminSettings, data: adminData }[tab] || adminCategories)(body);
 }
 
 async function adminTraining(body) {
@@ -1663,6 +1685,228 @@ function adminData(body) {
       toast(`✅ ${r.events}件の予定を復元しました`);
     } catch (err) { toast(err.message || 'ファイルを読み込めませんでした', true); }
   });
+}
+
+// ---------- スタッフ個人の実績 ----------
+const ymNow = () => today().slice(0, 7);
+const ymAdd = (ym, n) => { const d = new Date(Number(ym.slice(0, 4)), Number(ym.slice(5)) - 1 + n, 1); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; };
+const ymLabel = (ym) => `${ym.slice(0, 4)}年${Number(ym.slice(5))}月`;
+const num = (v) => Number(v || 0).toLocaleString('ja-JP');
+const stBadge = (st) => (st === 'approved' ? '<span class="act create">✓ 承認済み</span>' : st === 'pending' ? '<span class="act restore">⏳ 確認待ち</span>' : '<span class="act update">未記録</span>');
+
+function askDate(title, def = today()) {
+  return new Promise((resolve) => {
+    const m = openModal(`${mh(title)}<form id="dq"><div class="modal-b"><div class="field"><label>日付</label><input class="input" type="date" name="d" value="${def}" required></div></div>
+      <div class="modal-f"><button type="button" class="btn ghost" data-close>キャンセル</button><button class="btn primary">記録する</button></div></form>`, { onClose: () => resolve(null) });
+    $('#dq', m.el).addEventListener('submit', (e) => { e.preventDefault(); const v = e.target.d.value; resolve(v); m.close(); });
+  });
+}
+
+// rec: /api/my/record または /api/staff/:id/record の結果。admin=true なら管理者として表示
+function recordView(el, rec, { admin = false, ym = ymNow() } = {}) {
+  const base = admin ? `/api/staff/${rec.member.id}` : '/api/my';
+  const trMap = new Map(rec.training.map((r) => [r.template_id, r]));
+  const done = rec.template.filter((t) => trMap.get(t.id)?.status === 'approved').length;
+  const pend = rec.template.filter((t) => trMap.get(t.id)?.status === 'pending').length;
+  const total = rec.template.length;
+  const pct = total ? Math.round((done / total) * 100) : 0;
+  const vmap = new Map(rec.values.map((r) => [`${r.ym}_${r.metric_id}`, r]));
+  const months = Array.from({ length: 12 }, (_, i) => ymAdd(ymNow(), -i));
+  const opts = Array.from({ length: 15 }, (_, i) => ymAdd(ymNow(), 1 - i));
+  const maxOf = Object.fromEntries(rec.metrics.map((d) => [d.id, Math.max(1, ...months.map((x) => Number(vmap.get(`${x}_${d.id}`)?.value || 0)))]));
+  const sumOf = (d) => months.reduce((a, x) => a + Number(vmap.get(`${x}_${d.id}`)?.value || 0), 0);
+  const monthPending = rec.values.filter((r) => r.ym === ym && r.status === 'pending');
+
+  el.innerHTML = `
+  <section class="card"><h2><span class="em">🌱</span>研修の受講状況</h2>
+    <div class="prog"><div class="prog-bar"><i style="width:${pct}%"></i></div><b>${done} / ${total}</b><span class="hint">完了${pend ? `・確認待ち ${pend}` : ''}</span></div>
+    <p class="hint">${admin ? '「完了にする」で記録すると承認済みになります。スタッフが記録したものは「承認」してください。' : '受講したら「受講した」を押してください。管理者が確認すると「承認済み」になります。'}</p>
+    <div class="list">${rec.template.map((t) => {
+      const r = trMap.get(t.id);
+      const btns = admin
+        ? (!r ? `<button class="btn sm primary" data-tr-done="${t.id}">完了にする</button>`
+          : r.status === 'pending' ? `<button class="btn sm primary" data-tr-ok="${r.id}">承認</button><button class="btn sm danger" data-tr-undo="${t.id}">差し戻し</button>`
+          : `<button class="btn sm ghost" data-tr-undo="${t.id}">取り消す</button>`)
+        : (!r ? `<button class="btn sm primary" data-tr-done="${t.id}">✅ 受講した</button>` : r.status === 'pending' ? `<button class="btn sm ghost" data-tr-undo="${t.id}">取り消す</button>` : '');
+      return `<div class="li"><div class="grow"><b>${t.day}日目</b> ${esc(t.title)} ${stBadge(r?.status)}
+        ${r ? `<div class="sub">受講日 ${fmtYMD(r.done_date)}・記録 ${esc(r.updated_by)}</div>` : ''}</div>${btns}</div>`;
+    }).join('') || '<div class="empty">研修テンプレートがありません</div>'}</div>
+  </section>
+  <section class="card"><h2><span class="em">📈</span>月ごとの実績</h2>
+    <form id="mf">
+      <div class="row" style="align-items:flex-end"><div class="field"><label>対象の月</label><select class="input" name="ym">${opts.map((x) => `<option value="${x}" ${x === ym ? 'selected' : ''}>${ymLabel(x)}</option>`).join('')}</select></div></div>
+      <div class="metric-grid">${rec.metrics.map((d) => {
+        const r = vmap.get(`${ym}_${d.id}`);
+        return `<div class="field"><label>${esc(d.name)}${d.unit ? `（${esc(d.unit)}）` : ''} ${r ? stBadge(r.status) : ''}</label>
+          <input class="input" inputmode="numeric" name="m${d.id}" value="${r ? esc(r.value) : ''}" placeholder="0"></div>`;
+      }).join('') || '<div class="empty">実績項目がありません</div>'}</div>
+      <div class="err" id="merr"></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn ${admin ? 'pink' : 'primary'}">💾 ${ymLabel(ym)}の実績を${admin ? '保存（承認済み）' : '記録する'}</button>
+        ${admin && monthPending.length ? `<button type="button" class="btn primary" id="m-approve">✓ ${ymLabel(ym)}の確認待ちを承認</button>` : ''}</div>
+      ${admin ? '' : '<p class="hint">記録すると管理者に通知され、確認後「承認済み」になります。承認後に数字を直したい場合も、もう一度記録すれば確認待ちになります。</p>'}
+    </form>
+    <h3 class="sub-h">直近12ヶ月</h3>
+    <div class="table-wrap"><table class="mtable"><thead><tr><th>月</th>${rec.metrics.map((d) => `<th>${esc(d.name)}</th>`).join('')}</tr></thead><tbody>
+      ${months.map((x) => `<tr><td>${ymLabel(x)}</td>${rec.metrics.map((d) => {
+        const r = vmap.get(`${x}_${d.id}`);
+        if (!r) return '<td class="nv">—</td>';
+        const w = Math.round((Number(r.value) / maxOf[d.id]) * 100);
+        return `<td><div class="mbar" style="--w:${w}%"></div><span>${num(r.value)}${esc(d.unit)}</span>${r.status === 'pending' ? ' ⏳' : ''}</td>`;
+      }).join('')}</tr>`).join('')}
+      <tr class="sum"><td>合計</td>${rec.metrics.map((d) => `<td>${num(sumOf(d))}${esc(d.unit)}</td>`).join('')}</tr>
+    </tbody></table></div>
+    <p class="hint">⏳ は確認待ちの数字です（合計には含めています）。</p>
+  </section>`;
+
+  const refresh = (r, nextYm = ym) => recordView(el, r, { admin, ym: nextYm });
+  const run = async (fn) => { try { const r = await fn(); if (r) refresh(r); } catch (err) { toast(err.message, true); } };
+  $('[name=ym]', el).addEventListener('change', (e) => refresh(rec, e.target.value));
+  $$('[data-tr-done]', el).forEach((b) => b.addEventListener('click', async () => {
+    const d = await askDate(admin ? '研修を完了にする' : '受講日を記録');
+    if (!d) return;
+    run(async () => { const r = await api(`${base}/training`, { method: 'POST', body: { template_id: Number(b.dataset.trDone), done_date: d } }); toast(admin ? '✅ 完了にしました' : '✅ 記録しました（管理者の確認待ち）'); return r; });
+  }));
+  $$('[data-tr-undo]', el).forEach((b) => b.addEventListener('click', async () => {
+    if (!(await confirmBox('記録の取り消し', 'この研修の記録を取り消しますか？', '取り消す'))) return;
+    run(() => api(`${base}/training`, { method: 'POST', body: { template_id: Number(b.dataset.trUndo), done: false } }));
+  }));
+  $$('[data-tr-ok]', el).forEach((b) => b.addEventListener('click', () => run(async () => {
+    await api('/api/staff-approve', { method: 'POST', body: { training: [Number(b.dataset.trOk)] } });
+    toast('✓ 承認しました');
+    return api(`${base}/record`);
+  })));
+  $('#m-approve', el)?.addEventListener('click', () => run(async () => {
+    await api('/api/staff-approve', { method: 'POST', body: { metrics: monthPending.map((r) => r.id) } });
+    toast('✓ 承認しました');
+    return api(`${base}/record`);
+  }));
+  $('#mf', el).addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const values = Object.fromEntries(rec.metrics.map((d) => [d.id, e.target[`m${d.id}`].value]));
+    try {
+      const r = await api(`${base}/metrics`, { method: 'POST', body: { ym, values } });
+      toast(admin ? '✅ 保存しました' : '✅ 記録しました（管理者の確認待ち）');
+      refresh(r);
+    } catch (err) { $('#merr', el).textContent = err.message; }
+  });
+}
+
+async function renderMine() {
+  const v = $('#view');
+  v.innerHTML = '<div class="empty">読み込み中…</div>';
+  const rec = await api('/api/my/record');
+  const m = rec.member;
+  v.innerHTML = `<h1 class="page-title">📊 マイ実績</h1>
+    <section class="card"><div class="li" style="border:0;padding:0"><div class="grow"><b style="font-size:18px">👤 ${esc(m.name)}</b>
+      <div class="sub">${m.store ? esc(m.store) + '・' : ''}${m.start_date ? '入社日 ' + fmtYMD(m.start_date) + '・' : ''}ID: ${esc(m.username)}</div></div>
+      <button class="btn sm ghost" id="pw-change">🔒 パスワード変更</button></div></section>
+    <div id="rec"></div>`;
+  recordView($('#rec'), rec);
+  $('#pw-change').addEventListener('click', () => {
+    const md = openModal(`${mh('🔒 パスワード変更')}<form id="pf" autocomplete="off"><div class="modal-b">
+      <div class="field"><label>今のパスワード</label><input class="input" type="password" name="current" autocomplete="current-password" required></div>
+      <div class="field"><label>新しいパスワード（8文字以上）</label><input class="input" type="password" name="password" autocomplete="new-password" minlength="8" required></div>
+      <div class="err" id="perr"></div></div>
+      <div class="modal-f"><button type="button" class="btn ghost" data-close>キャンセル</button><button class="btn primary">変更する</button></div></form>`);
+    $('#pf', md.el).addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try { const r = await api('/api/my/password', { method: 'PUT', body: Object.fromEntries(new FormData(e.target)) }); setToken(r.token); md.close(); toast('✅ パスワードを変更しました'); }
+      catch (err) { $('#perr', md.el).textContent = err.message; }
+    });
+  });
+}
+
+async function adminStaff(body) {
+  const [list, pending, defs] = await Promise.all([api('/api/staff'), api('/api/staff-pending'), api('/api/metric-defs')]);
+  const pCount = pending.training.length + pending.metrics.length;
+  body.innerHTML = `
+  <section class="card"><h2><span class="em">⏳</span>確認待ち（${pCount}件）</h2>
+    ${pCount ? `<button class="btn sm primary" id="ok-all" style="margin-bottom:8px">✓ すべて承認</button>` : ''}
+    <div class="list">${pending.training.map((r) => `<div class="li"><div class="grow"><b>${esc(r.staff_name)}</b> 🌱 ${esc(r.title)}<div class="sub">受講日 ${fmtYMD(r.done_date)}</div></div>
+        <button class="btn sm primary" data-ok-t="${r.id}">承認</button><button class="btn sm danger" data-ng-t="${r.id}">差し戻し</button></div>`).join('')}
+      ${pending.metrics.map((r) => { const d = defs.find((x) => x.id === r.metric_id); return `<div class="li"><div class="grow"><b>${esc(r.staff_name)}</b> 📈 ${ymLabel(r.ym)} ${esc(r.metric_name)}：<b>${num(r.value)}${esc(d?.unit || '')}</b></div>
+        <button class="btn sm primary" data-ok-m="${r.id}">承認</button><button class="btn sm danger" data-ng-m="${r.id}">差し戻し</button></div>`; }).join('')}
+      ${pCount ? '' : '<div class="empty">確認待ちはありません 🎉</div>'}</div>
+  </section>
+  <section class="card"><h2><span class="em">👤</span>スタッフ個人アカウント</h2>
+    <p class="hint" style="margin-top:-6px">スタッフは自分のIDでログインすると、自分の研修の受講状況と月ごとの実績だけを見られます（他の人の実績は見えません）。予定の編集はできません。</p>
+    <button class="btn pink sm" id="s-add" style="margin-bottom:10px">＋ スタッフを追加</button>
+    <div class="list">${list.map((m) => `<div class="li"><div class="grow"><b>${esc(m.name)}</b>${m.active ? '' : ' <span class="act delete">停止中</span>'}${m.pending ? ` <span class="act restore">⏳ ${m.pending}</span>` : ''}
+        <div class="sub">ID: ${esc(m.username)}${m.store ? '・' + esc(m.store) : ''}${m.start_date ? '・入社 ' + m.start_date : ''}・最終ログイン ${m.last_login ? new Date(m.last_login).toLocaleDateString('ja-JP') : 'なし'}</div>
+        <div class="prog sm"><div class="prog-bar"><i style="width:${m.training_total ? Math.round((m.training_done / m.training_total) * 100) : 0}%"></i></div><span class="hint">研修 ${m.training_done}/${m.training_total}</span></div></div>
+        <button class="btn sm primary" data-rec="${m.id}">📊 実績</button><button class="btn sm" data-edit="${m.id}">編集</button><button class="btn sm danger" data-del="${m.id}">削除</button></div>`).join('') || '<div class="empty">まだ登録されていません</div>'}</div>
+  </section>
+  <section class="card"><h2><span class="em">📈</span>実績の項目</h2>
+    <p class="hint" style="margin-top:-6px">スタッフが月ごとに記録する数字の項目です。項目を削除すると、その項目の記録も消えます。</p>
+    <div id="def-list">${defs.map((d) => defRow(d)).join('')}</div>
+    <h2 style="margin-top:16px"><span class="em">➕</span>項目を追加</h2>${defRow({ id: '', name: '', unit: '' })}
+  </section>`;
+
+  const reload = () => adminStaff(body);
+  const act = async (fn) => { try { await fn(); reload(); } catch (err) { toast(err.message, true); } };
+  $('#ok-all', body)?.addEventListener('click', () => act(async () => {
+    const r = await api('/api/staff-approve', { method: 'POST', body: { training: pending.training.map((x) => x.id), metrics: pending.metrics.map((x) => x.id) } });
+    toast(`✓ ${r.approved}件承認しました`);
+  }));
+  $$('[data-ok-t],[data-ok-m]', body).forEach((b) => b.addEventListener('click', () => act(async () => {
+    await api('/api/staff-approve', { method: 'POST', body: b.dataset.okT ? { training: [Number(b.dataset.okT)] } : { metrics: [Number(b.dataset.okM)] } });
+    toast('✓ 承認しました');
+  })));
+  $$('[data-ng-t],[data-ng-m]', body).forEach((b) => b.addEventListener('click', async () => {
+    if (!(await confirmBox('差し戻し', 'この記録を差し戻し（削除）しますか？\nスタッフはもう一度記録できます。', '差し戻す'))) return;
+    act(() => api('/api/staff-reject', { method: 'POST', body: b.dataset.ngT ? { kind: 'training', id: Number(b.dataset.ngT) } : { kind: 'metrics', id: Number(b.dataset.ngM) } }));
+  }));
+  const form = (m) => {
+    const md = openModal(`${mh(m ? 'スタッフを編集' : 'スタッフを追加')}<form id="sf2" autocomplete="off"><div class="modal-b">
+      <div class="field"><label>名前<span class="req">*</span></label><input class="input" name="name" value="${esc(m?.name || '')}" required></div>
+      <div class="field"><label>ログインID（半角英数字）<span class="req">*</span></label><input class="input" name="username" value="${esc(m?.username || '')}" required autocomplete="off"></div>
+      <div class="row"><div class="field"><label>所属店舗</label><input class="input" name="store" value="${esc(m?.store || '')}"></div>
+        <div class="field"><label>入社日</label><input class="input" type="date" name="start_date" value="${m?.start_date || ''}"></div></div>
+      <div class="field"><label>${m ? '新しいパスワード（変更する場合のみ）' : '初期パスワード（8文字以上）<span class="req">*</span>'}</label><input class="input" type="password" name="password" autocomplete="new-password" minlength="8" ${m ? '' : 'required'}></div>
+      ${m ? `<label class="check"><input type="checkbox" name="active" ${m.active ? 'checked' : ''}> ログインを許可する（外すと利用停止）</label>` : ''}
+      <p class="hint">パスワードは本人に直接伝え、ログイン後に「マイ実績」→「パスワード変更」で変えてもらってください。</p>
+      <div class="err" id="serr"></div></div>
+      <div class="modal-f"><button type="button" class="btn ghost" data-close>キャンセル</button><button class="btn pink">保存</button></div></form>`);
+    $('#sf2', md.el).addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const d = Object.fromEntries(new FormData(ev.target));
+      d.active = m ? !!d.active : true;
+      try { await api(m ? `/api/staff/${m.id}` : '/api/staff', { method: m ? 'PUT' : 'POST', body: d }); md.close(); toast('✅ 保存しました'); reload(); }
+      catch (err) { $('#serr', md.el).textContent = err.message; }
+    });
+  };
+  $('#s-add', body).addEventListener('click', () => form());
+  $$('[data-edit]', body).forEach((b) => b.addEventListener('click', () => form(list.find((m) => m.id === Number(b.dataset.edit)))));
+  $$('[data-del]', body).forEach((b) => b.addEventListener('click', async () => {
+    const m = list.find((x) => x.id === Number(b.dataset.del));
+    if (!(await confirmBox('スタッフの削除', `「${m.name}」さんのアカウントと、研修・実績の記録をすべて削除しますか？\n元に戻せません。退職などで一時的に止めるだけなら「編集」から利用停止にできます。`))) return;
+    act(() => api(`/api/staff/${m.id}`, { method: 'DELETE' }));
+  }));
+  $$('[data-rec]', body).forEach((b) => b.addEventListener('click', async () => {
+    try {
+      const rec = await api(`/api/staff/${b.dataset.rec}/record`);
+      const md = openModal(`${mh(`📊 ${esc(rec.member.name)}さんの実績`)}<div class="modal-b" id="rec-m"></div><div class="modal-f"><button class="btn ghost" data-close>閉じる</button></div>`, { wide: true, onClose: reload });
+      recordView($('#rec-m', md.el), rec, { admin: true });
+    } catch (err) { toast(err.message, true); }
+  }));
+  $$('[data-def-act]', body).forEach((b) => b.addEventListener('click', async () => {
+    const row = b.closest('.def-row');
+    const id = row.dataset.id;
+    const d = { name: $('[name=name]', row).value, unit: $('[name=unit]', row).value };
+    if (b.dataset.defAct === 'del' && !(await confirmBox('項目の削除', `「${d.name}」を削除しますか？\nこの項目の記録もすべて消えます。`))) return;
+    act(async () => {
+      if (b.dataset.defAct === 'del') await api(`/api/metric-defs/${id}`, { method: 'DELETE' });
+      else await api(id ? `/api/metric-defs/${id}` : '/api/metric-defs', { method: id ? 'PUT' : 'POST', body: d });
+      toast('✅ 保存しました');
+    });
+  }));
+}
+function defRow(d) {
+  return `<div class="def-row cat-row" data-id="${d.id}">
+    <input class="input" name="name" value="${esc(d.name)}" placeholder="項目名（例：体験数）" aria-label="項目名">
+    <input class="input unit" name="unit" value="${esc(d.unit)}" placeholder="単位" aria-label="単位">
+    <div class="acts"><button class="btn sm primary" data-def-act="save">${d.id ? '保存' : '追加'}</button>${d.id ? '<button class="btn sm danger" data-def-act="del">削除</button>' : ''}</div>
+  </div>`;
 }
 
 // ---------- 通知ベル ----------
