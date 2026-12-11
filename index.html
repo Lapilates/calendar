@@ -679,7 +679,7 @@ function choose(title, message, options) {
       <div class="modal-f"><button class="btn ghost" data-close>キャンセル</button>
       ${options.map((o, i) => `<button class="btn ${o.cls || 'primary'}" data-i="${i}">${esc(o.label)}</button>`).join('')}</div>`,
     { onClose: () => resolve(null) });
-    $$('[data-i]', m.el).forEach((b) => b.addEventListener('click', () => { const v = options[b.dataset.i].value; m.close(); resolve(v); }));
+    $$('[data-i]', m.el).forEach((b) => b.addEventListener('click', () => { resolve(options[b.dataset.i].value); m.close(); }));
   });
 }
 const confirmBox = (title, msg, label = '削除する') => choose(title, msg, [{ label, value: true, cls: 'danger' }]);
@@ -1897,14 +1897,15 @@ function openBulkImport(onDone) {
   });
 }
 
-async function adminStaff(body, st = S.staffFilter || (S.staffFilter = { store: '', q: '', page: 0 }), data = null) {
-  data = data || await Promise.all([api('/api/staff'), api('/api/staff-pending'), api('/api/metric-defs')]);
-  const [list, pending, defs] = data;
+async function adminStaff(body, st = S.staffFilter || (S.staffFilter = { store: '', q: '', pos: '', page: 0 }), data = null) {
+  data = data || await Promise.all([api('/api/staff'), api('/api/staff-pending'), api('/api/metric-defs'), api('/api/roster')]);
+  const [list, pending, defs, roster] = data;
+  const positions = [...new Set(list.map((m) => m.position).filter(Boolean))];
   const stores = [...new Set(list.map((m) => m.store).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ja'));
   const byId = new Map(list.map((m) => [m.id, m]));
   const storeOf = (r) => byId.get(r.staff_id)?.store || '';
   const qq = st.q.trim().toLowerCase();
-  const match = (m) => (!st.store || m.store === st.store) && (!qq || m.name.toLowerCase().includes(qq) || m.username.toLowerCase().includes(qq));
+  const match = (m) => (!st.store || m.store === st.store) && (!st.pos || m.position === st.pos) && (!qq || m.name.toLowerCase().includes(qq) || m.username.toLowerCase().includes(qq));
   const pMatch = (r) => { const m = byId.get(r.staff_id); return m ? match(m) : !st.store && !qq; };
   const pt = pending.training.filter(pMatch), pm = pending.metrics.filter(pMatch);
   const pCount = pt.length + pm.length, pAll = pending.training.length + pending.metrics.length;
@@ -1914,10 +1915,24 @@ async function adminStaff(body, st = S.staffFilter || (S.staffFilter = { store: 
   const pageRows = shown.slice(st.page * STAFF_PAGE, (st.page + 1) * STAFF_PAGE);
   const P_MAX = 100;
   const pendRows = [...pt.map((r) => ['t', r]), ...pm.map((r) => ['m', r])].slice(0, P_MAX);
-  const filtered = st.store || qq;
+  const filtered = st.store || qq || st.pos;
+  const last = roster.last;
+  const lastLine = !last ? '' : last.error
+    ? `<div class="err" style="margin:6px 0">⚠️ ${new Date(last.at).toLocaleString('ja-JP')} の同期に失敗：${esc(last.error)}</div>`
+    : `<div class="hint" style="margin:6px 0">最終同期 ${new Date(last.at).toLocaleString('ja-JP')}（${esc(last.sheet || '')}）：名簿 ${last.total}人・追加 ${last.added.length}人・異動 ${last.moved.length}人・停止 ${last.stopped.length}人${last.resumed.length ? `・再開 ${last.resumed.length}人` : ''}</div>`;
   body.innerHTML = `
+  <section class="card"><h2><span class="em">📋</span>スタッフ名簿との連携</h2>
+    ${roster.url ? `<p class="hint" style="margin-top:-6px">名簿シートの「プロデューサー・店長・スタッフ・配属候補」を毎朝自動で読み込み、新しい人のアカウント作成・店舗の異動・名簿から外れた人のログイン停止を行います。同じ名前は1人として扱います。</p>
+      <div class="sub" style="word-break:break-all">📄 <a href="${esc(roster.url)}" target="_blank" rel="noopener">名簿のスプレッドシートを開く</a></div>${lastLine}
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="btn sm primary" id="r-sync">🔄 今すぐ同期</button>
+        <button class="btn sm ${roster.unissued ? 'pink' : 'ghost'}" id="r-issue" style="white-space:normal;max-width:100%" ${roster.unissued ? '' : 'disabled'}>🔑 ID・初期パスワードを発行（未発行 ${roster.unissued}人）</button>
+        <button class="btn sm ghost" id="r-off">連携を解除</button></div>`
+    : `<p class="hint" style="margin-top:-6px">スタッフ名簿のスプレッドシート（店舗が横に並び、下に名前が入っている「人員配置」のシート）を開いて、そのURLを貼り付けてください。毎朝自動で読み込み、アカウントを作成・更新します。</p>
+      <div class="row" style="align-items:flex-end"><div class="field" style="flex:1"><label>名簿シートのURL</label><input class="input" id="r-url" placeholder="スプレッドシートのURL（docs.google.com/spreadsheets/…）"></div><div class="field" style="flex:0"><button class="btn pink" id="r-save">連携する</button></div></div>${lastLine}`}
+  </section>
   <section class="card"><div class="row" style="align-items:flex-end">
       <div class="field"><label>店舗で絞り込み</label><select class="input" id="sf-store"><option value="">すべての店舗（${list.length}人）</option>${stores.map((x) => `<option ${x === st.store ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></div>
+      ${positions.length ? `<div class="field"><label>区分</label><select class="input" id="sf-pos"><option value="">すべて</option>${positions.map((x) => `<option ${x === st.pos ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></div>` : ''}
       <div class="field"><label>名前・IDで検索</label><input class="input" id="sf-q" value="${esc(st.q)}" placeholder="例：山田"></div>
     </div></section>
   <section class="card"><h2><span class="em">⏳</span>確認待ち（${filtered ? `${pCount}件 ／ 全体 ${pAll}件` : `${pCount}件`}）</h2>
@@ -1936,10 +1951,10 @@ async function adminStaff(body, st = S.staffFilter || (S.staffFilter = { store: 
   <section class="card"><h2><span class="em">👤</span>スタッフ個人アカウント（${filtered ? `${shown.length}人 ／ 全${list.length}人` : `${list.length}人`}）</h2>
     <p class="hint" style="margin-top:-6px">スタッフは自分のIDでログインすると、自分の研修の受講状況と月ごとの実績だけを見られます（他の人の実績は見えません）。共通のカレンダーは、これまで通りログインなしで誰でも見られます。</p>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px"><button class="btn pink sm" id="s-add">＋ スタッフを追加</button><button class="btn sm" id="s-bulk">📥 CSVでまとめて登録</button><button class="btn sm ghost" id="s-export">📤 一覧をCSVで保存</button></div>
-    <div class="list">${pageRows.map((m) => `<div class="li"><div class="grow"><b>${esc(m.name)}</b>${m.active ? '' : ' <span class="act delete">停止中</span>'}${m.pending ? ` <span class="act restore">⏳ ${m.pending}</span>` : ''}
+    <div class="list">${pageRows.map((m) => `<div class="li"><div class="grow"><b>${esc(m.name)}</b>${m.position ? ` <span class="hint">${esc(m.position)}</span>` : ''}${m.active ? '' : ' <span class="act delete">停止中</span>'}${m.active && !m.issued ? ' <span class="act">🔑 未発行</span>' : ''}${m.pending ? ` <span class="act restore">⏳ ${m.pending}</span>` : ''}
         <div class="sub">ID: ${esc(m.username)}${m.store ? '・' + esc(m.store) : ''}${m.start_date ? '・入社 ' + m.start_date : ''}・最終ログイン ${m.last_login ? new Date(m.last_login).toLocaleDateString('ja-JP') : 'なし'}</div>
         <div class="prog sm"><div class="prog-bar"><i style="width:${m.training_total ? Math.round((m.training_done / m.training_total) * 100) : 0}%"></i></div><span class="hint">研修 ${m.training_done}/${m.training_total}</span></div></div>
-        <button class="btn sm primary" data-rec="${m.id}">📊 実績</button><button class="btn sm" data-edit="${m.id}">編集</button><button class="btn sm danger" data-del="${m.id}">削除</button></div>`).join('') || `<div class="empty">${list.length ? '該当するスタッフがいません' : 'まだ登録されていません'}</div>`}</div>
+        <button class="btn sm primary" data-rec="${m.id}">📊 実績</button><button class="btn sm" data-edit="${m.id}">編集</button><button class="btn sm ghost" data-issue="${m.id}" title="パスワードを発行し直す">🔑</button><button class="btn sm danger" data-del="${m.id}">削除</button></div>`).join('') || `<div class="empty">${list.length ? '該当するスタッフがいません' : 'まだ登録されていません'}</div>`}</div>
     ${pages > 1 ? `<div class="pager"><button class="btn sm ghost" data-pg="${st.page - 1}" ${st.page ? '' : 'disabled'}>← 前へ</button><span>${st.page + 1} / ${pages}ページ</span><button class="btn sm ghost" data-pg="${st.page + 1}" ${st.page < pages - 1 ? '' : 'disabled'}>次へ →</button></div>` : ''}
   </section>
   <section class="card"><h2><span class="em">📈</span>実績の項目</h2>
@@ -1952,6 +1967,32 @@ async function adminStaff(body, st = S.staffFilter || (S.staffFilter = { store: 
   const redraw = () => adminStaff(body, st, data);
   const act = async (fn) => { try { await fn(); reload(); } catch (err) { toast(err.message, true); } };
   $('#sf-store', body).addEventListener('change', (e) => { st.store = e.target.value; st.page = 0; redraw(); });
+  $('#sf-pos', body)?.addEventListener('change', (e) => { st.pos = e.target.value; st.page = 0; redraw(); });
+  const busy = async (btn, label, fn) => { const t = btn.textContent; btn.disabled = true; btn.textContent = label; try { await fn(); } catch (err) { toast(err.message, true); btn.disabled = false; btn.textContent = t; } };
+  const syncDone = (r) => { const l = r.last; if (l && !l.error) toast(`✅ 同期しました（追加 ${l.added.length}人・異動 ${l.moved.length}人・停止 ${l.stopped.length}人）`); reload(); };
+  $('#r-save', body)?.addEventListener('click', (e) => busy(e.target, '読み込み中…', async () => syncDone(await api('/api/roster', { method: 'PUT', body: { url: $('#r-url', body).value } }))));
+  $('#r-sync', body)?.addEventListener('click', (e) => busy(e.target, '同期中…', async () => syncDone(await api('/api/roster/sync', { method: 'POST' }))));
+  $('#r-off', body)?.addEventListener('click', async () => {
+    if (!(await confirmBox('連携の解除', '名簿シートとの自動同期をやめますか？\n作成済みのアカウントや記録はそのまま残ります。', '解除する'))) return;
+    act(() => api('/api/roster', { method: 'DELETE' }));
+  });
+  const issue = async (ids, title) => {
+    const r = await api('/api/staff/issue', { method: 'POST', body: ids ? { ids } : {} });
+    downloadBlob(new Blob([csvText([['名前', 'ログインID', '初期パスワード', '所属店舗', '区分']].concat(r.map((x) => [x.name, x.username, x.password, x.store, x.position])))], { type: 'text/csv' }), `${title}_${today()}.csv`);
+    openModal(`${mh('🔑 発行しました')}<div class="modal-b"><p><b>${r.length}人</b>分のログインIDと初期パスワードを作成し、CSVファイルをダウンロードしました。</p>
+      ${r.length === 1 ? `<div class="card" style="margin:10px 0"><div>ログインID：<b>${esc(r[0].username)}</b></div><div>初期パスワード：<b>${esc(r[0].password)}</b></div></div>` : ''}
+      <p class="hint">パスワードはこの画面とファイルでしか確認できません（あとから表示できません）。本人に伝えたら、ファイルは削除してください。ログイン後に「マイ実績」→「パスワード変更」で変えてもらうと安心です。</p></div>
+      <div class="modal-f"><button class="btn pink" data-close>閉じる</button></div>`, { onClose: reload });
+  };
+  $('#r-issue', body)?.addEventListener('click', async (e) => {
+    if (!(await choose('ID・初期パスワードの発行', `まだ発行していない ${roster.unissued}人分のログインIDと初期パスワードを作成し、一覧をCSVでダウンロードします。よろしいですか？`, [{ label: '発行する', value: true }]))) return;
+    busy(e.target, '発行中…', () => issue(null, 'ログインID一覧'));
+  });
+  $$('[data-issue]', body).forEach((b) => b.addEventListener('click', async () => {
+    const m = list.find((x) => x.id === Number(b.dataset.issue));
+    if (m.issued && !(await confirmBox('パスワードの再発行', `「${m.name}」さんの新しいパスワードを発行しますか？\n今のパスワードは使えなくなります。`, '再発行する'))) return;
+    try { await issue([m.id], `ログインID_${m.name}`); } catch (err) { toast(err.message, true); }
+  }));
   let qt;
   $('#sf-q', body).addEventListener('input', (e) => { clearTimeout(qt); qt = setTimeout(() => { st.q = e.target.value; st.page = 0; redraw().then(() => { const q = $('#sf-q', body); q.focus(); q.setSelectionRange(q.value.length, q.value.length); }); }, 400); });
   $$('[data-pg]', body).forEach((b) => b.addEventListener('click', () => { st.page = Number(b.dataset.pg); redraw(); window.scrollTo(0, 0); }));
@@ -1991,8 +2032,8 @@ async function adminStaff(body, st = S.staffFilter || (S.staffFilter = { store: 
   };
   $('#s-add', body).addEventListener('click', () => form());
   $('#s-bulk', body).addEventListener('click', () => openBulkImport(reload));
-  $('#s-export', body).addEventListener('click', () => downloadBlob(new Blob([csvText([['名前', 'ログインID', '所属店舗', '入社日', '状態', '研修完了', '研修全体', '確認待ち', '最終ログイン']]
-    .concat(shown.map((m) => [m.name, m.username, m.store, m.start_date, m.active ? '有効' : '停止中', m.training_done, m.training_total, m.pending, m.last_login ? m.last_login.slice(0, 10) : ''])))], { type: 'text/csv' }), `スタッフ一覧${st.store ? '_' + st.store : ''}.csv`));
+  $('#s-export', body).addEventListener('click', () => downloadBlob(new Blob([csvText([['名前', 'ログインID', '所属店舗', '区分', '入社日', '状態', '研修完了', '研修全体', '確認待ち', '最終ログイン']]
+    .concat(shown.map((m) => [m.name, m.username, m.store, m.position, m.start_date, m.active ? '有効' : '停止中', m.training_done, m.training_total, m.pending, m.last_login ? m.last_login.slice(0, 10) : ''])))], { type: 'text/csv' }), `スタッフ一覧${st.store ? '_' + st.store : ''}.csv`));
   $$('[data-edit]', body).forEach((b) => b.addEventListener('click', () => form(list.find((m) => m.id === Number(b.dataset.edit)))));
   $$('[data-del]', body).forEach((b) => b.addEventListener('click', async () => {
     const m = list.find((x) => x.id === Number(b.dataset.del));
