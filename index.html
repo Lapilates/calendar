@@ -885,6 +885,7 @@ async function renderHome() {
   <div class="home-grid">
     <div class="col">
       ${S.notices.some((n) => n.level === 'urgent') ? noticeCard(S.notices.filter((n) => n.level === 'urgent'), '🚨 緊急のお知らせ') : ''}
+      ${noticeCard(S.notices.filter((n) => n.level !== 'urgent'), '📣 お知らせ', true)}
       <section class="card"><h2><span class="em">⏰</span>直近7日間の予定<a class="more" href="#/month/${monthKey}">月間で見る →</a></h2>
         <div class="week">${days.map((ds) => {
           const list = onDate(evs, ds); const d = parseD(ds); const hol = holidayOf(ds);
@@ -899,7 +900,6 @@ async function renderHome() {
     </div>
     <div class="col">
       ${trainingCard(all)}
-      ${noticeCard(S.notices.filter((n) => n.level !== 'urgent'), '📣 お知らせ', true)}
       <section class="card"><h2><span class="em">⭐</span>今月の重要予定</h2>
         <div class="result-list">${monthImportant.length ? monthImportant.map((e) => evItem(e, { showDate: true, soon: soon(e) })).join('') : '<div class="empty"><span class="em">🌈</span>今月の重要予定はありません</div>'}</div>
       </section>
@@ -940,7 +940,7 @@ function noticeCard(list, title, showEmpty = false) {
     <div class="notice-t">${n.pinned ? '📌' : ''}<span class="tag">${label[n.level]}</span>${esc(n.title)}</div>
     ${n.body ? `<div class="notice-b">${linkify(n.body)}</div>` : ''}
     <div class="notice-m">${esc(n.created_by)}・${n.created_at.slice(0, 10).replaceAll('-', '/')}</div></div>`).join('')
-    : '<div class="empty"><span class="em">💌</span>現在お知らせはありません</div>'}</section>`;
+    : '<div class="hint" style="margin:0">現在お知らせはありません</div>'}</section>`;
 }
 
 // ---------- 年間カレンダー ----------
