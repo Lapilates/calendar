@@ -553,6 +553,12 @@ svg.i.on { color: #3FAE7A; }
 .cat-swatches { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 12px; }
 .cat-swatches i { width: 22px; height: 22px; border-radius: 6px; display: inline-block; border: 1px solid rgba(0,0,0,.06); }
 #admin-login svg.i, #logout svg.i, #bell svg.i { width: 22px; height: 22px; }
+.box.turn { margin: 4px 0 12px; }
+.box.turn strong { color: #C71432; font-size: 18px; margin-left: 6px; }
+.notice-warn { background: #F8E6E9; border-left: 4px solid #C71432; border-radius: 8px; padding: 8px 12px; margin: 0 0 8px; font-size: 13px; }
+.to-table td.l, .to-table th:nth-child(2), .to-table th:last-child { text-align: left; }
+.to-table td .input { min-width: 215px; font-size: 13px; padding: 7px 9px; }
+.to-table .hint { margin: 0; }
 
   </style>
 </head>
@@ -1895,6 +1901,19 @@ function recordView(el, rec, { admin = false, ym = ymNow() } = {}) {
   const opts = Array.from({ length: 15 }, (_, i) => ymAdd(ymNow(), 1 - i));
   const maxOf = Object.fromEntries(rec.metrics.map((d) => [d.id, Math.max(1, ...months.map((x) => Number(vmap.get(`${x}_${d.id}`)?.value || 0)))]));
   const sumOf = (d) => months.reduce((a, x) => a + Number(vmap.get(`${x}_${d.id}`)?.value || 0), 0);
+  // 担当変更率 ＝（別の担当になった人 ＋ 退会した人）÷ 先月担当したお客様（今月来店なし・休会・体験は除く）
+  const tb = rec.metrics.find((d) => d.role === 'turn_base'), tl = rec.metrics.find((d) => d.role === 'turn_lost');
+  const hasTurn = !!(tb && tl);
+  // 担当変更率の人数は管理者がCSVから入れるので、スタッフには入力欄を出さない
+  const inputs = rec.metrics.filter((d) => admin || !d.role);
+  const pctText = (l, b) => `${Math.round((l / b) * 1000) / 10}%`;
+  const turnOf = (x) => {
+    const b = hasTurn && vmap.get(`${x}_${tb.id}`), l = hasTurn && vmap.get(`${x}_${tl.id}`);
+    return b && l && Number(b.value) > 0 ? { b: Number(b.value), l: Number(l.value), pending: b.status === 'pending' || l.status === 'pending' } : null;
+  };
+  // 平均は人数の合計どうしで計算し、途中の今月は含めない
+  const turnAll = months.filter((x) => x !== ymNow()).map(turnOf).filter(Boolean);
+  const turnB = turnAll.reduce((a, r) => a + r.b, 0), turnL = turnAll.reduce((a, r) => a + r.l, 0);
   const monthPending = rec.values.filter((r) => r.ym === ym && r.status === 'pending');
 
   el.innerHTML = `
@@ -1915,31 +1934,43 @@ function recordView(el, rec, { admin = false, ym = ymNow() } = {}) {
   <section class="card"><h2><span class="em">📈</span>月ごとの実績</h2>
     <form id="mf">
       <div class="row" style="align-items:flex-end"><div class="field"><label>対象の月</label><select class="input" name="ym">${opts.map((x) => `<option value="${x}" ${x === ym ? 'selected' : ''}>${ymLabel(x)}</option>`).join('')}</select></div></div>
-      <div class="metric-grid">${rec.metrics.map((d) => {
+      <div class="metric-grid">${inputs.map((d) => {
         const r = vmap.get(`${ym}_${d.id}`);
         return `<div class="field"><label>${esc(d.name)}${d.unit ? `（${esc(d.unit)}）` : ''} ${r ? stBadge(r.status) : ''}</label>
           <input class="input" inputmode="numeric" name="m${d.id}" value="${r ? esc(r.value) : ''}" placeholder="0"></div>`;
       }).join('') || '<div class="empty">実績項目がありません</div>'}</div>
+      ${hasTurn ? `<div class="box turn"><b>担当変更率</b> <strong id="turn-now">${((r) => (r ? `${pctText(r.l, r.b)}（${r.l}人 ÷ ${r.b}人）` : "—"))(turnOf(ym))}</strong>
+        <p class="hint" style="margin:4px 0 0">先月レッスンを担当したお客様のうち、${ymLabel(ym)}に別の担当になった方と退会した方の割合です（低いほど良い数字）。${ymLabel(ym)}に来店しなかった方・休会中の方・体験の方は含みません。${turnOf(ym) ? '' : admin ? '「スタッフ実績」の下にある「CSVから取り込む」で反映できます。' : '数字は管理者が毎月反映します。'}</p></div>` : ''}
       <div class="err" id="merr"></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn ${admin ? 'pink' : 'primary'}">💾 ${ymLabel(ym)}の実績を${admin ? '保存（承認済み）' : '記録する'}</button>
         ${admin && monthPending.length ? `<button type="button" class="btn primary" id="m-approve">✓ ${ymLabel(ym)}の確認待ちを承認</button>` : ''}</div>
       ${admin ? '' : '<p class="hint">記録すると管理者に通知され、確認後「承認済み」になります。承認後に数字を直したい場合も、もう一度記録すれば確認待ちになります。</p>'}
     </form>
     <h3 class="sub-h">直近12ヶ月</h3>
-    <div class="table-wrap"><table class="mtable"><thead><tr><th>月</th>${rec.metrics.map((d) => `<th>${esc(d.name)}</th>`).join('')}</tr></thead><tbody>
+    <div class="table-wrap"><table class="mtable"><thead><tr><th>月</th>${rec.metrics.map((d) => `<th>${esc(d.name)}</th>`).join('')}${hasTurn ? '<th>担当変更率</th>' : ''}</tr></thead><tbody>
       ${months.map((x) => `<tr><td>${ymLabel(x)}</td>${rec.metrics.map((d) => {
         const r = vmap.get(`${x}_${d.id}`);
         if (!r) return '<td class="nv">—</td>';
         const w = Math.round((Number(r.value) / maxOf[d.id]) * 100);
         return `<td><div class="mbar" style="--w:${w}%"></div><span>${num(r.value)}${esc(d.unit)}</span>${r.status === 'pending' ? ' ⏳' : ''}</td>`;
-      }).join('')}</tr>`).join('')}
-      <tr class="sum"><td>合計</td>${rec.metrics.map((d) => `<td>${num(sumOf(d))}${esc(d.unit)}</td>`).join('')}</tr>
+      }).join('')}${hasTurn ? ((r) => (r ? `<td><b>${pctText(r.l, r.b)}</b>${x === ymNow() ? '（途中）' : ''}${r.pending ? ' ⏳' : ''}</td>` : '<td class="nv">—</td>'))(turnOf(x)) : ''}</tr>`).join('')}
+      <tr class="sum"><td>合計</td>${rec.metrics.map((d) => `<td>${num(sumOf(d))}${esc(d.unit)}</td>`).join('')}${hasTurn ? `<td>${turnB ? `平均 ${pctText(turnL, turnB)}` : '—'}</td>` : ''}</tr>
     </tbody></table></div>
-    <p class="hint">⏳ は確認待ちの数字です（合計には含めています）。</p>
+    <p class="hint">⏳ は確認待ちの数字です（合計には含めています）。${hasTurn ? '担当変更率の平均は、途中の今月を除いて計算しています。' : ''}</p>
   </section>`;
 
   const refresh = (r, nextYm = ym) => recordView(el, r, { admin, ym: nextYm });
   const run = async (fn) => { try { const r = await fn(); if (r) refresh(r); } catch (err) { toast(err.message, true); } };
+  if (hasTurn && admin) {
+    const inB = $(`[name=m${tb.id}]`, el), inL = $(`[name=m${tl.id}]`, el);
+    const n = (i) => { const v = i.value.replace(/[,，\s人]/g, ''); return v === '' ? NaN : Number(v); };
+    const show = () => {
+      const b = n(inB), l = n(inL);
+      $('#turn-now', el).textContent = b > 0 && l >= 0 && l <= b ? `${pctText(l, b)}（${l}人 ÷ ${b}人）` : l > b ? '人数を確認してください' : '—';
+    };
+    [inB, inL].forEach((i) => i.addEventListener('input', show));
+    show();
+  }
   $('[name=ym]', el).addEventListener('change', (e) => refresh(rec, e.target.value));
   $$('[data-tr-done]', el).forEach((b) => b.addEventListener('click', async () => {
     const d = await askDate(admin ? '研修を完了にする' : '受講日を記録');
@@ -1962,7 +1993,7 @@ function recordView(el, rec, { admin = false, ym = ymNow() } = {}) {
   }));
   $('#mf', el).addEventListener('submit', async (e) => {
     e.preventDefault();
-    const values = Object.fromEntries(rec.metrics.map((d) => [d.id, e.target[`m${d.id}`].value]));
+    const values = Object.fromEntries(inputs.map((d) => [d.id, e.target[`m${d.id}`].value]));
     try {
       const r = await api(`${base}/metrics`, { method: 'POST', body: { ym, values } });
       toast(admin ? '✅ 保存しました' : '✅ 記録しました（管理者の確認待ち）');
@@ -2019,6 +2050,168 @@ const normDate = (v) => {
   return m ? `${m[1]}-${pad(Number(m[2]))}-${pad(Number(m[3]))}` : String(v || '').trim();
 };
 function csvText(rows) { return '\ufeff' + rows.map((r) => r.map((v) => (/[",\r\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : v)).join(',')).join('\r\n'); }
+
+// ---------- 担当変更率の取り込み（Salons Solution の CSV） ----------
+// 集計はこの画面の中だけで行い、お客様の情報はサーバーへ送らない
+const nameKey = (v) => String(v || '').normalize('NFKC').replace(/\s+/g, '');
+const shopKey = (v) => nameKey(v).toLowerCase().replace(/lapilates/g, '').replace(/店$/, '');
+const TURN_COLS = ['来店店舗', '来店日', '顧客No.', 'メニュー', '担当者', '売上区分'];
+function readTurnCsv(text) {
+  const rows = parseCsv(text);
+  const head = (rows[0] || []).map(nameKey);
+  if (!TURN_COLS.every((c) => head.includes(c))) return null;
+  const [sh, dt, no, me, st, ty] = TURN_COLS.map((c) => head.indexOf(c));
+  return rows.slice(1).map((r) => ({ shop: r[sh] || '', date: normDate(r[dt]), no: r[no] || '', menu: r[me] || '', staff: r[st] || '', type: r[ty] || '' })).filter((r) => r.no && /^\d{4}-\d\d-\d\d$/.test(r.date));
+}
+// 顧客検索のCSVから、会員ランクが「退会」の会員番号を取り出す
+function readQuitCsv(text) {
+  const rows = parseCsv(text);
+  const head = (rows[0] || []).map(nameKey);
+  const no = head.findIndex((h) => /^(顧客|会員)(No\.?|番号)$/i.test(h)), rank = head.indexOf('ランク');
+  return no < 0 || rank < 0 ? null : rows.slice(1).filter((r) => /退会/.test(r[rank] || '')).map((r) => r[no]).filter(Boolean);
+}
+const isLesson = (r) => /^(チケット|プリペイド)消化$/.test(r.type) && !/指名料|休会費|整体追加|体験|初回/.test(r.menu);
+function calcTurnover(rows, quitNos, ym) {
+  const prev = ymAdd(ym, -1);
+  const inM = (m) => rows.filter((r) => r.date.slice(0, 7) === m);
+  const before = inM(prev), now = inM(ym);
+  const nowL = now.filter(isLesson);
+  const came = new Set(nowL.map((r) => r.no));
+  const pair = new Set(nowL.map((r) => `${r.staff}|${r.no}`));
+  // 今月レッスンがない人は、退会した人だけを数え、休会や来店なしの人は計算から外す
+  const quit = new Set([...quitNos, ...before, ...now].filter((r) => typeof r === 'string' || /退会手数料/.test(r.menu)).map((r) => (typeof r === 'string' ? r : r.no)));
+  const by = new Map();
+  let absent = 0;
+  const seen = new Set();
+  before.filter(isLesson).forEach((r) => {
+    if (!r.staff) return;
+    const k = `${r.staff}|${r.no}`;
+    if (!by.has(r.staff)) by.set(r.staff, { name: r.staff, shops: new Set(), base: 0, lost: 0, quit: 0 });
+    const o = by.get(r.staff);
+    o.shops.add(r.shop);
+    if (seen.has(k)) return;
+    seen.add(k);
+    if (!came.has(r.no) && !quit.has(r.no)) { absent++; return; }
+    o.base++;
+    if (!pair.has(k)) { o.lost++; if (!came.has(r.no)) o.quit++; }
+  });
+  const last = (a) => a.reduce((x, r) => (r.date > x ? r.date : x), '');
+  const shops = (a) => new Set(a.map((r) => r.shop));
+  const sb = shops(before), sn = shops(now);
+  return { prev, list: [...by.values()].filter((o) => o.base > 0), absent, before: before.length, now: now.length, lastBefore: last(before), lastNow: last(now),
+    missing: [...sb].filter((x) => !sn.has(x)), shopCount: new Set([...sb, ...sn]).size };
+}
+// 担当者名 → アカウント。Salons の担当者名は「店舗名 呼び名（ローマ字）」なので、名字では探さない
+// saved=前回保存した結びつけ、exact=名前が一致、guess=前回と呼び名が同じで店舗だけ変わった人（異動）
+const nickOf = (v) => String(v || '').normalize('NFKC').trim().split(/\s+/).slice(1).join(' ').toUpperCase();
+const inShops = (m, shops) => { const k = [...shops].map(shopKey); return String(m.store || '').split('・').map(shopKey).some((x) => x && k.includes(x)); };
+function matchStaff(o, members) {
+  const key = nameKey(o.name);
+  const near = members.filter((m) => inShops(m, o.shops));
+  const saved = members.filter((m) => m.salons_name && nameKey(m.salons_name) === key);
+  if (saved.length === 1) return { m: saved[0], how: 'saved', near };
+  const exact = members.filter((m) => nameKey(m.name) === key);
+  if (exact.length === 1) return { m: exact[0], how: 'exact', near };
+  const nick = nickOf(o.name);
+  const hit = nick ? near.filter((m) => m.salons_name && nickOf(m.salons_name) === nick) : [];
+  return hit.length === 1 ? { m: hit[0], how: 'guess', near } : { m: null, how: 'none', near };
+}
+async function readCsvFile(f) {
+  const buf = await f.arrayBuffer();
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { return new TextDecoder('shift_jis').decode(buf); }
+}
+
+function openTurnover(members, onDone) {
+  const active = members.filter((m) => m.active);
+  const labelOf = (m) => `${m.name}（${m.store || '店舗なし'}・${m.username}）`;
+  const byLabel = new Map(active.map((m) => [labelOf(m), m]));
+  const def = Number(today().slice(8)) >= 25 ? ymNow() : ymAdd(ymNow(), -1);
+  const md = openModal(`${mh('担当変更率の取り込み')}<div class="modal-b">
+    <div class="field"><label>対象の月</label><select class="input" id="to-ym">${Array.from({ length: 13 }, (_, i) => ymAdd(ymNow(), -i)).map((x) => `<option value="${x}" ${x === def ? 'selected' : ''}>${ymLabel(x)}</option>`).join('')}</select></div>
+    <div class="field"><label>① 来店明細データのCSV（<span id="to-range"></span>・複数選べます）<span class="req">*</span></label><input class="input" type="file" id="to-v" accept=".csv,text/csv" multiple>
+      <p class="hint" style="margin:4px 0 0">Salons Solution の「集計・分析 → 来店明細データ」で、対象の月とその前の月の全店舗分を書き出してください。</p></div>
+    <div class="field"><label>② 退会したお客様のCSV<span class="req">*</span></label><input class="input" type="file" id="to-l" accept=".csv,text/csv" multiple>
+      <p class="hint" style="margin:4px 0 0">「集計・分析 → 顧客検索」で、会員ランク「退会」を選び、表示は「簡易顧客表」にして書き出してください（住所や電話番号が入りません）。</p></div>
+    <p class="hint">別の担当に変わった方と退会した方を数えます。今月来店しなかった方・休会中の方・体験の方は、計算から外します。<br>CSVはこの画面の中だけで集計します。お客様の名前などは保存されず、スタッフごとの人数だけを保存します。</p>
+    <div class="err" id="to-err"></div><div id="to-out"></div></div>
+    <div class="modal-f"><button type="button" class="btn ghost" data-close>閉じる</button><button class="btn pink" id="to-save" disabled>保存する</button></div>`, { wide: true, onClose: onDone });
+  const q = (x) => $(x, md.el);
+  let visits = null, quit = null, list = [];
+  const pickHtml = (o, i) => {
+    const opts = o.m && !o.near.includes(o.m) ? [o.m, ...o.near] : o.near;
+    return `<select class="input" data-to-m="${i}" aria-label="${esc(o.name)}の結びつけ先"><option value="">選んでください</option>${opts.map((m) => `<option value="${m.id}" ${o.m === m ? 'selected' : ''}>${esc(m.name)}（${esc(m.store || '店舗なし')}）</option>`).join('')}<option value="other">ほかの店舗の人を探す…</option></select>`;
+  };
+  const count = () => { const n = $$('[data-to-ok]:checked', md.el).length; q('#to-save').disabled = !n; q('#to-save').textContent = n ? `${n}人分を保存する` : '保存する'; };
+  const draw = () => {
+    const ym = q('#to-ym').value;
+    q('#to-range').textContent = `${ymLabel(ymAdd(ym, -1))}〜${ymLabel(ym)}`;
+    q('#to-err').textContent = ''; q('#to-out').innerHTML = ''; list = []; count();
+    if (!visits) return;
+    if (!quit) { q('#to-out').innerHTML = '<p class="hint">②の退会したお客様のCSVも選ぶと、集計が表示されます。</p>'; return; }
+    const r = calcTurnover(visits, quit, ym);
+    if (!r.before || !r.now) { q('#to-err').textContent = `${ymLabel(r.before ? ym : r.prev)}のデータがCSVに入っていません。2か月分を書き出してください。`; return; }
+    const endOf = (m) => addD(`${ymAdd(m, 1)}-01`, -1);
+    const warn = [];
+    if (r.lastNow < addD(endOf(ym), -2)) warn.push(`${ymLabel(ym)}のデータは${fmtMD(r.lastNow)}までです。月の途中だと正しい率になりません。`);
+    if (r.lastBefore < addD(endOf(r.prev), -2)) warn.push(`${ymLabel(r.prev)}のデータは${fmtMD(r.lastBefore)}までです。`);
+    if (r.missing.length) warn.push(`${ymLabel(ym)}のデータがない店舗があります：${r.missing.slice(0, 5).join('、')}${r.missing.length > 5 ? ` ほか${r.missing.length - 5}店舗` : ''}`);
+    if (!quit.length) warn.push('②のCSVに、会員ランクが「退会」の方がいません。書き出しの条件を確かめてください。');
+    const order = { none: 0, guess: 1, exact: 2, saved: 2 };
+    list = r.list.map((o) => ({ ...o, ...matchStaff(o, active) })).sort((a, b) => order[a.how] - order[b.how] || b.base - a.base);
+    const n = (h) => list.filter((x) => h.includes(x.how)).length;
+    q('#to-out').innerHTML = `${warn.map((w) => `<div class="notice-warn">⚠️ ${esc(w)}</div>`).join('')}
+      <p><b>${r.shopCount}店舗・スタッフ${list.length}人</b>を集計しました（今月来店がなく外した人数 のべ${r.absent}人）。<br>名前の結びつけ：済み ${n(['saved', 'exact'])}人・候補 ${n(['guess'])}人・まだ ${n(['none'])}人</p>
+      <p class="hint">Salons の担当者名は「店舗名＋呼び名」なので、右の欄で名簿の本人を選んでください（その店舗の人が並びます）。一度保存すると、次の月からは自動で結びつきます。「候補」は異動したと思われる人です。本人か確かめてからチェックを入れてください。</p>
+      <datalist id="to-staff">${active.map((m) => `<option value="${esc(labelOf(m))}">`).join('')}</datalist>
+      <div class="table-wrap"><table class="mtable to-table"><thead><tr><th>保存</th><th>Salonsの担当者</th><th>対象</th><th>担当変更・退会</th><th>担当変更率</th><th>カレンダーのスタッフ</th></tr></thead><tbody>
+      ${list.map((o, i) => `<tr><td><input type="checkbox" data-to-ok="${i}" ${['saved', 'exact'].includes(o.how) ? 'checked' : ''} ${o.m ? '' : 'disabled'} aria-label="${esc(o.name)}を保存"></td>
+        <td class="l"><b>${esc(o.name)}</b> ${o.how === 'guess' ? '<span class="act restore">候補・要確認</span>' : ''}<div class="hint">${esc([...o.shops].slice(0, 2).join('・'))}${o.shops.size > 2 ? ` ほか${o.shops.size - 2}` : ''}</div></td>
+        <td>${o.base}人</td><td>${o.lost}人<div class="hint">変更${o.lost - o.quit}・退会${o.quit}</div></td><td><b>${Math.round((o.lost / o.base) * 1000) / 10}%</b></td>
+        <td class="l">${pickHtml(o, i)}</td></tr>`).join('')}</tbody></table></div>`;
+    $$('[data-to-ok]', md.el).forEach((b) => b.addEventListener('change', count));
+    const setM = (i, m) => { const ok = $(`[data-to-ok="${i}"]`, md.el); list[i].m = m || null; ok.disabled = !m; ok.checked = !!m; count(); };
+    const wire = (b) => b.addEventListener('change', () => {
+      const i = Number(b.dataset.toM);
+      if (b.value !== 'other') { setM(i, active.find((m) => m.id === Number(b.value))); return; }
+      const inp = document.createElement('input');
+      inp.className = 'input'; inp.placeholder = '名前を入力して選ぶ'; inp.setAttribute('list', 'to-staff'); inp.setAttribute('aria-label', `${list[i].name}の結びつけ先`);
+      inp.addEventListener('change', () => { setM(i, byLabel.get(inp.value)); if (inp.value && !list[i].m) toast('一覧から選んでください', true); });
+      b.replaceWith(inp); setM(i, null); inp.focus();
+    });
+    $$('[data-to-m]', md.el).forEach(wire);
+    count();
+  };
+  const load = async (input, read, msg) => {
+    const out = [];
+    for (const f of input.files) {
+      const r = read(await readCsvFile(f));
+      if (!r) throw new Error(`${f.name}：${msg}`);
+      for (const x of r) out.push(x);
+    }
+    return out;
+  };
+  q('#to-ym').addEventListener('change', draw);
+  q('#to-v').addEventListener('change', async (e) => {
+    visits = null; draw();
+    try { if (e.target.files.length) { q('#to-out').textContent = '集計中…'; visits = await load(e.target, readTurnCsv, '「来店明細データ」のCSVではないようです'); } draw(); } catch (err) { draw(); q('#to-err').textContent = err.message; }
+  });
+  q('#to-l').addEventListener('change', async (e) => {
+    quit = null;
+    try { if (e.target.files.length) quit = await load(e.target, readQuitCsv, '「会員番号」と「ランク」の列が見つかりません'); draw(); } catch (err) { draw(); q('#to-err').textContent = err.message; }
+  });
+  q('#to-save').addEventListener('click', async () => {
+    const rows = $$('[data-to-ok]:checked', md.el).map((b) => list[Number(b.dataset.toOk)]);
+    const ids = rows.map((o) => o.m.id), dup = rows.find((o, i) => ids.indexOf(o.m.id) !== i);
+    if (dup) { q('#to-err').textContent = `「${dup.m.name}」さんが2回選ばれています。`; return; }
+    q('#to-save').disabled = true;
+    try {
+      const r = await api('/api/turnover/import', { method: 'POST', body: { ym: q('#to-ym').value, rows: rows.map((o) => ({ staff_id: o.m.id, salons_name: o.name, base: o.base, lost: o.lost })) } });
+      toast(`✅ ${r.saved}人分の担当変更率を保存しました`);
+      md.close();
+    } catch (err) { q('#to-err').textContent = err.message; count(); }
+  });
+  draw();
+}
 
 function openBulkImport(onDone) {
   const md = openModal(`${mh('📥 CSVでまとめて登録')}<div class="modal-b">
@@ -2097,7 +2290,7 @@ async function adminStaff(body, st = S.staffFilter || (S.staffFilter = { store: 
         <button class="btn sm ${roster.unissued ? 'pink' : 'ghost'}" id="r-issue" style="white-space:normal;max-width:100%" ${roster.unissued ? '' : 'disabled'}>🔑 ID・初期パスワードを発行（未発行 ${roster.unissued}人）</button>
         <button class="btn sm ghost" id="r-off">連携を解除</button></div>`
     : `<p class="hint" style="margin-top:-6px">スタッフ名簿のスプレッドシート（店舗が横に並び、下に名前が入っている「人員配置」のシート）を開いて、そのURLを貼り付けてください。毎朝自動で読み込み、アカウントを作成・更新します。</p>
-      <div class="row" style="align-items:flex-end"><div class="field" style="flex:1"><label>名簿シートのURL</label><input class="input" id="r-url" placeholder="スプレッドシートのURL（docs.google.com/spreadsheets/…）"></div><div class="field" style="flex:0"><button class="btn pink" id="r-save">連携する</button></div></div>${lastLine}`}
+      <div class="row" style="align-items:flex-end"><div class="field" style="flex:1"><label>名簿シートのURL</label><input class="input" id="r-url" placeholder="スプレッドシートのURL（docs.google.com/spreadsheets/…）"></div><div class="field" style="flex:0 0 auto"><button class="btn pink" id="r-save">連携する</button></div></div>${lastLine}`}
   </section>
   <section class="card"><div class="row" style="align-items:flex-end">
       <div class="field"><label>店舗で絞り込み</label><select class="input" id="sf-store"><option value="">すべての店舗（${list.length}人）</option>${stores.map((x) => `<option ${x === st.store ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></div>
@@ -2130,6 +2323,8 @@ async function adminStaff(body, st = S.staffFilter || (S.staffFilter = { store: 
     <p class="hint" style="margin-top:-6px">スタッフが月ごとに記録する数字の項目です。項目を削除すると、その項目の記録も消えます。</p>
     <div id="def-list">${defs.map((d) => defRow(d)).join('')}</div>
     <h2 style="margin-top:16px"><span class="em">➕</span>項目を追加</h2>${defRow({ id: '', name: '', unit: '' })}
+    <div class="box" style="margin-top:14px"><b>担当変更率</b><p class="hint" style="margin:4px 0 8px">先月担当（レッスン消化）したお客様のうち、今月は別の担当になった方と退会した方の割合です。今月来店しなかった方・休会中の方・体験の方は含めません。Salons Solution のCSVから人数を数えて、スタッフの個人ページに反映します。</p>
+      <button class="btn sm primary" id="turn-import">📥 CSVから取り込む</button></div>
   </section>`;
 
   const reload = () => adminStaff(body, st);
@@ -2216,6 +2411,7 @@ async function adminStaff(body, st = S.staffFilter || (S.staffFilter = { store: 
       recordView($('#rec-m', md.el), rec, { admin: true });
     } catch (err) { toast(err.message, true); }
   }));
+  $('#turn-import', body).addEventListener('click', () => openTurnover(list, reload));
   $$('[data-def-act]', body).forEach((b) => b.addEventListener('click', async () => {
     const row = b.closest('.def-row');
     const id = row.dataset.id;
