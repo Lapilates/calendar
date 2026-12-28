@@ -563,6 +563,20 @@ svg.i.on { color: #3FAE7A; }
 .to-file .btn{flex:none}
 .to-why{flex:1;font-size:13px;line-height:1.5;text-align:left;color:#6b7787}
 .to-why.bad{color:#B8252F;font-weight:700}
+.lk-tabs{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+.lk-table th:first-child{text-align:left}
+.lk-state{margin-top:6px}
+.lk-state:empty{display:none}
+.turn-btns{display:flex;gap:8px;flex-wrap:wrap}
+@media (max-width:600px){
+.lk-table thead{display:none}
+.lk-table,.lk-table tbody{display:block;width:100%}
+.lk-table tr{display:flex;flex-wrap:wrap;gap:2px 14px;align-items:baseline;padding:12px 0;border-bottom:1px solid var(--line,#E5DACD)}
+.lk-table td{display:block;border:0;padding:0;text-align:left}
+.lk-table td.l{flex:1 1 100%}
+.lk-table td .hint{display:inline;margin-left:6px}
+.lk-table td .input{min-width:0;width:100%;font-size:16px;margin-top:6px}
+}
 
   </style>
 </head>
@@ -2118,10 +2132,16 @@ function readPairCsv(text) {
   const a = head.indexOf('Salonsの担当者'), b = head.indexOf('スタッフ'), c = head.indexOf('確認');
   return a < 0 || b < 0 ? null : rows.slice(1).filter((r) => r[a] && r[b]).map((r) => ({ salons: nameKey(r[a]), name: nameKey(r[b]), sure: c < 0 || !/要確認/.test(r[c] || '') }));
 }
-function matchStaff(o, members, pairs) {
+// links = 管理者が「担当者の結びつけ」で決めた内容。最優先で使う
+function matchStaff(o, members, pairs, links) {
   const key = nameKey(o.name);
   const near = members.filter((m) => inShops(m, o.shops));
-  const saved = members.filter((m) => m.salons_name && nameKey(m.salons_name) === key);
+  const link = (links || []).find((l) => nameKey(l.name) === key);
+  if (link && link.status === 'skip') return { m: null, how: 'skip', near };
+  const lm = link && link.staff_id ? members.find((m) => m.id === link.staff_id) : null;
+  if (lm) return { m: lm, how: link.status === 'ok' ? 'saved' : 'guess', near };
+  const unsure = (pairs || []).some((p) => p.salons === key && !p.sure);
+  const saved = link || unsure ? [] : members.filter((m) => m.salons_name && nameKey(m.salons_name) === key);
   if (saved.length === 1) return { m: saved[0], how: 'saved', near };
   const exact = members.filter((m) => nameKey(m.name) === key);
   if (exact.length === 1) return { m: exact[0], how: 'exact', near };
@@ -2137,10 +2157,109 @@ async function readCsvFile(f) {
   try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { return new TextDecoder('shift_jis').decode(buf); }
 }
 
+// 同じ月に2つの担当者名が重なる人を探す（今回新しく結びつけた分だけ）。rows: [{ id, name, yms, fresh }]
+function overlaps(rows) {
+  const by = new Map();
+  rows.forEach((r) => r.yms.forEach((ym) => { const k = `${r.id}|${ym}`; if (!by.has(k)) by.set(k, []); by.get(k).push(r); }));
+  const out = new Map();
+  for (const a of by.values()) if (a.length > 1 && a.some((r) => r.fresh)) out.set(a[0].id, [...new Set(a.map((r) => r.name))]);
+  return out;
+}
+async function askMerge(dup, members) {
+  if (!dup.size) return true;
+  const lines = [...dup].slice(0, 8).map(([id, names]) => `・${members.find((m) => m.id === id)?.name || ''}さん：${names.join(' と ')}`);
+  return choose('同じ人が2つの担当者名に結びつきます', `${lines.join('\n')}${dup.size > 8 ? `\nほか${dup.size - 8}人` : ''}\n\n同じ人で合っていれば、2つの人数を合計して率を計算します。違う人なら「キャンセル」を押して選び直してください。`, [{ label: '合計して保存する', value: true, cls: 'primary' }]);
+}
+const staffLabel = (m) => `${m.name}（${m.store || '店舗なし'}・${m.username}）`;
+// 「ほかの店舗の人を探す…」を選んだら、名前で探す入力欄に変える（datalist は呼び出し側で用意する）
+function swapToSearch(sel, listId, label, onPick) {
+  const inp = document.createElement('input');
+  inp.className = 'input'; inp.placeholder = '名前を入力して選ぶ'; inp.setAttribute('list', listId); inp.setAttribute('aria-label', label);
+  inp.addEventListener('change', () => { if (inp.value && !onPick(inp.value)) toast('一覧から選んでください', true); });
+  sel.replaceWith(inp); inp.focus();
+}
+// 担当者の結びつけ：推測の人・まだ決まっていない人を管理者が確認して決める画面
+const LINK_TABS = [['guess', '要確認'], ['none', '未設定'], ['ok', '設定済み'], ['skip', '対象外']];
+async function openLinks(members, onDone) {
+  const active = members.filter((m) => m.active);
+  const byLabel = new Map(active.map((m) => [staffLabel(m), m]));
+  const nameOf = (id) => members.find((m) => m.id === id)?.name || '';
+  const md = openModal(`${mh('担当者の結びつけ')}<div class="modal-b"><p class="hint" style="margin-top:0">Salons Solution の担当者名が、名簿のどのスタッフかを決める画面です。<b>「設定済み」の人だけ</b>、担当変更率が本人のページに出ます。相手を変えると、保存してある数字も新しい人に移ります。</p>
+    <div class="lk-tabs" id="lk-tabs" role="group" aria-label="状態で絞り込み"></div>
+    <div class="field"><input class="input" id="lk-q" placeholder="担当者名・店舗・スタッフ名で検索" aria-label="担当者を検索"></div>
+    <datalist id="lk-staff">${active.map((m) => `<option value="${esc(staffLabel(m))}">`).join('')}</datalist>
+    <div id="lk-out"><p class="hint">読み込み中…</p></div></div>
+    <div class="modal-f"><span class="to-why" id="lk-why" role="status"></span><button type="button" class="btn ghost" data-close>閉じる</button><button class="btn pink" id="lk-save" disabled>保存する</button></div>`, { wide: true, onClose: onDone });
+  const q = (x) => $(x, md.el);
+  let links = [], tab = '';
+  const edits = new Map();
+  const why = (t, bad) => { const w = q('#lk-why'); w.textContent = t; w.classList.toggle('bad', !!bad); };
+  const now = (l) => edits.get(l.id) || l;
+  const setE = (l, status, staff_id) => {
+    if (status === l.status && (staff_id || null) === (l.staff_id || null)) edits.delete(l.id); else edits.set(l.id, { status, staff_id: staff_id || null });
+    foot();
+  };
+  const foot = () => { q('#lk-save').disabled = !edits.size; q('#lk-save').textContent = edits.size ? `${edits.size}件の変更を保存する` : '保存する'; why(''); };
+  const latest = (l) => { const ym = Object.keys(l.nums || {}).sort().pop(); return ym ? { ym, base: l.nums[ym][0], lost: l.nums[ym][1] } : { ym: '', base: 0, lost: 0 }; };
+  const state = (l) => {
+    const e = now(l), ch = edits.has(l.id);
+    const t = e.status === 'ok' ? `${esc(nameOf(e.staff_id) || l.staff_name)}さんに設定` : e.status === 'skip' ? '対象外にする' : e.status === 'none' ? '未設定に戻す' : '';
+    if (ch) return `<span class="act update">変更：${t}</span>`;
+    return l.status === 'guess' ? `<button type="button" class="btn sm primary" data-lk-ok="${l.id}">✓ この人で合っている</button>` : '';
+  };
+  const pick = (l) => {
+    const e = now(l);
+    const near = active.filter((m) => inShops(m, String(l.shops || '').split('／')));
+    const cur = e.staff_id && members.find((m) => m.id === e.staff_id);
+    const opts = cur && !near.includes(cur) ? [cur, ...near] : near;
+    return `<select class="input" data-lk="${l.id}" aria-label="${esc(l.name)}の結びつけ先"><option value="none">未設定</option>${opts.map((m) => `<option value="${m.id}" ${cur === m ? 'selected' : ''}>${esc(m.name)}（${esc(m.store || '店舗なし')}）${m.active ? '' : '・停止中'}</option>`).join('')}<option value="other">ほかの店舗の人を探す…</option><option value="skip" ${e.status === 'skip' ? 'selected' : ''}>対象外（退職した人・スタッフではない）</option></select>`;
+  };
+  const draw = () => {
+    const n = (k) => links.filter((l) => l.status === k).length;
+    q('#lk-tabs').innerHTML = LINK_TABS.map(([k, t]) => `<button type="button" class="btn sm ${k === tab ? 'primary' : 'ghost'}" data-lk-tab="${k}" aria-pressed="${k === tab}">${t} ${n(k)}</button>`).join('');
+    $$('[data-lk-tab]', md.el).forEach((b) => b.addEventListener('click', () => { tab = b.dataset.lkTab; draw(); }));
+    if (!links.length) { q('#lk-out').innerHTML = '<div class="empty">まだ担当者がいません。「CSVから取り込む」で保存すると、ここに全員が並びます。</div>'; return; }
+    const k = nameKey(q('#lk-q').value).toLowerCase();
+    const rows = links.filter((l) => l.status === tab && (!k || nameKey(`${l.name}${l.shops}${l.staff_name}`).toLowerCase().includes(k))).sort((a, b) => latest(b).base - latest(a).base);
+    const lead = { guess: '名前の読み方や異動から推測した人です。本人なら「✓ この人で合っている」を、違うときは右の欄で選び直してください。確認するまで、本人のページには数字が出ません。', none: 'まだ誰か決まっていない人です。右の欄で本人を選んでください。退職した人などは「対象外」にできます。', ok: '本人のページに数字が出ている人です。違うときは右の欄で選び直してください。', skip: '取り込んでも数字を出さない人です。右の欄で本人を選ぶと元に戻せます。' }[tab];
+    q('#lk-out').innerHTML = `<p class="hint">${lead}</p>${rows.length ? `<div class="table-wrap"><table class="mtable to-table lk-table"><thead><tr><th>Salonsの担当者</th><th>対象</th><th>担当変更率</th><th>カレンダーのスタッフ</th></tr></thead><tbody>
+      ${rows.map((l) => { const x = latest(l); return `<tr><td class="l"><b>${esc(l.name)}</b><div class="hint">${esc(String(l.shops || '').split('／').slice(0, 2).join('・'))}</div></td>
+        <td>${x.base}人<div class="hint">${x.ym ? ymLabel(x.ym) : ''}</div></td><td><b>${x.base ? Math.round((x.lost / x.base) * 1000) / 10 : 0}%</b></td>
+        <td class="l">${pick(l)}<div class="lk-state" data-lk-state="${l.id}">${state(l)}</div></td></tr>`; }).join('')}</tbody></table></div>` : `<div class="empty">${k ? '該当する担当者がいません' : tab === 'guess' || tab === 'none' ? 'すべて設定できています 🎉' : 'まだいません'}</div>`}`;
+    const get = (id) => links.find((l) => l.id === Number(id));
+    const refresh = (l) => { const c = q(`[data-lk-state="${l.id}"]`); c.innerHTML = state(l); wireOk(c); };
+    const wireOk = (root) => $$('[data-lk-ok]', root).forEach((b) => b.addEventListener('click', () => { const l = get(b.dataset.lkOk); setE(l, 'ok', l.staff_id); refresh(l); }));
+    wireOk(md.el);
+    $$('[data-lk]', md.el).forEach((b) => b.addEventListener('change', () => {
+      const l = get(b.dataset.lk);
+      if (b.value === 'other') { swapToSearch(b, 'lk-staff', `${l.name}の結びつけ先`, (v) => { const m = byLabel.get(v); if (m) { setE(l, 'ok', m.id); refresh(l); } return m; }); return; }
+      if (b.value === 'none' || b.value === 'skip') setE(l, b.value, null); else setE(l, 'ok', Number(b.value));
+      refresh(l);
+    }));
+  };
+  const load = async () => {
+    links = await api('/api/turnover/links');
+    edits.clear(); foot();
+    if (!tab || !links.some((l) => l.status === tab)) tab = (LINK_TABS.find(([k]) => links.some((l) => l.status === k)) || LINK_TABS[0])[0];
+    draw();
+  };
+  q('#lk-q').addEventListener('input', draw);
+  q('#lk-save').addEventListener('click', async () => {
+    const dup = overlaps(links.map((l) => ({ l, e: now(l) })).filter((x) => x.e.status === 'ok' && x.e.staff_id).map(({ l, e }) => ({ id: e.staff_id, name: l.name, yms: Object.keys(l.nums || {}), fresh: edits.has(l.id) })));
+    if (!(await askMerge(dup, members))) return;
+    q('#lk-save').disabled = true; why('保存しています…');
+    try {
+      const r = await api('/api/turnover/links', { method: 'PUT', body: { merge: dup.size > 0, items: [...edits].map(([id, e]) => ({ id, ...e })) } });
+      toast(`✅ ${r.saved}件を保存しました`);
+      await load();
+    } catch (err) { foot(); why(err.message, true); }
+  });
+  try { await load(); } catch (err) { q('#lk-out').innerHTML = `<div class="err">${esc(err.message)}</div>`; }
+}
+
 function openTurnover(members, onDone) {
   const active = members.filter((m) => m.active);
-  const labelOf = (m) => `${m.name}（${m.store || '店舗なし'}・${m.username}）`;
-  const byLabel = new Map(active.map((m) => [labelOf(m), m]));
+  const byLabel = new Map(active.map((m) => [staffLabel(m), m]));
   const def = Number(today().slice(8)) >= 25 ? ymNow() : ymAdd(ymNow(), -1);
   const md = openModal(`${mh('担当変更率の取り込み')}<div class="modal-b">
     <div class="field"><label>対象の月</label><select class="input" id="to-ym">${Array.from({ length: 13 }, (_, i) => ymAdd(ymNow(), -i)).map((x) => `<option value="${x}" ${x === def ? 'selected' : ''}>${ymLabel(x)}</option>`).join('')}</select></div>
@@ -2150,23 +2269,24 @@ function openTurnover(members, onDone) {
       <p class="hint" style="margin:4px 0 0">「集計・分析 → 顧客検索」で、会員ランク「退会」を選び、表示は「簡易顧客表」にして書き出してください（住所や電話番号が入りません）。</p></div>
     <div class="field"><label>③ 担当者の対応表のCSV（任意・最初の月だけ）</label><input class="input" type="file" id="to-p" accept=".csv,text/csv"><div id="to-p-list"></div>
       <p class="hint" style="margin:4px 0 0">Salons の担当者名とスタッフの名前を並べた表です。選ぶと、本人がまとめて入ります。</p></div>
-    <p class="hint">別の担当に変わった方と退会した方を数えます。今月来店しなかった方・休会中の方・体験の方は、計算から外します。「オーナー」の担当者は一覧に出ません。<br>CSVはこの画面の中だけで集計します。お客様の名前などは保存されず、スタッフごとの人数だけを保存します。</p>
+    <p class="hint">別の担当に変わった方と退会した方を数えます。今月来店しなかった方・休会中の方・体験の方は、計算から外します。「オーナー」の担当者は一覧に出ません。<br>CSVはこの画面の中だけで集計します。お客様の名前などは保存されず、担当者ごとの人数だけを保存します。</p>
     <div class="err" id="to-err"></div><div id="to-out"></div></div>
     <div class="modal-f"><span class="to-why" id="to-why" role="status"></span><button type="button" class="btn ghost" data-close>閉じる</button><button class="btn pink" id="to-save" disabled>保存する</button></div>`, { wide: true, onClose: onDone });
   const q = (x) => $(x, md.el);
-  let visits = null, quit = null, pairs = null, list = [];
+  let visits = null, quit = null, pairs = null, links = null, list = [];
   const pickHtml = (o, i) => {
     const opts = o.m && !o.near.includes(o.m) ? [o.m, ...o.near] : o.near;
     return `<select class="input" data-to-m="${i}" aria-label="${esc(o.name)}の結びつけ先"><option value="">選んでください</option>${opts.map((m) => `<option value="${m.id}" ${o.m === m ? 'selected' : ''}>${esc(m.name)}（${esc(m.store || '店舗なし')}）</option>`).join('')}<option value="other">ほかの店舗の人を探す…</option></select>`;
   };
   const why = (t, bad) => { const w = q('#to-why'); w.textContent = t; w.classList.toggle('bad', !!bad); };
-  const count = () => { const n = $$('[data-to-ok]:checked', md.el).length; q('#to-save').disabled = !n; q('#to-save').textContent = n ? `${n}人分を保存する` : '保存する'; why(n || !list.length ? '' : '表の右の欄で本人を選ぶと保存できます'); };
+  const count = () => { const n = $$('[data-to-ok]:checked', md.el).length; const rest = list.filter((o) => o.how !== 'skip').length - n; q('#to-save').disabled = !list.length; q('#to-save').textContent = n ? `${n}人分を保存する` : list.length ? '結びつけずに保存する' : '保存する'; why(list.length && rest ? `残りの${rest}人は、保存したあと「担当者の結びつけ」で設定できます` : ''); };
   const draw = () => {
     const ym = q('#to-ym').value;
     q('#to-range').textContent = `${ymLabel(ymAdd(ym, -1))}〜${ymLabel(ym)}`;
     q('#to-err').textContent = ''; q('#to-out').innerHTML = ''; list = []; count();
     if (!visits) return;
     if (!quit) { q('#to-out').innerHTML = '<p class="hint">②の退会したお客様のCSVも選ぶと、集計が表示されます。</p>'; return; }
+    if (!links) { q('#to-out').innerHTML = '<p class="hint">前回までの結びつけを読み込んでいます…</p>'; return; }
     const r = calcTurnover(visits, quit, ym);
     if (!r.before || !r.now) { q('#to-err').textContent = `${ymLabel(r.before ? ym : r.prev)}のデータがCSVに入っていません。2か月分を書き出してください。`; return; }
     const endOf = (m) => addD(`${ymAdd(m, 1)}-01`, -1);
@@ -2175,16 +2295,16 @@ function openTurnover(members, onDone) {
     if (r.lastBefore < addD(endOf(r.prev), -2)) warn.push(`${ymLabel(r.prev)}のデータは${fmtMD(r.lastBefore)}までです。`);
     if (r.missing.length) warn.push(`${ymLabel(ym)}のデータがない店舗があります：${r.missing.slice(0, 5).join('、')}${r.missing.length > 5 ? ` ほか${r.missing.length - 5}店舗` : ''}`);
     if (!quit.length) warn.push('②のCSVに、会員ランクが「退会」の方がいません。書き出しの条件を確かめてください。');
-    const order = { none: 0, guess: 1, pair: 2, exact: 3, saved: 3 };
-    list = r.list.map((o) => ({ ...o, ...matchStaff(o, active, pairs) })).sort((a, b) => order[a.how] - order[b.how] || b.base - a.base);
+    const order = { none: 0, guess: 1, pair: 2, exact: 3, saved: 3, skip: 4 };
+    list = r.list.map((o) => ({ ...o, ...matchStaff(o, active, pairs, links) })).sort((a, b) => order[a.how] - order[b.how] || b.base - a.base);
     const n = (h) => list.filter((x) => h.includes(x.how)).length;
     q('#to-out').innerHTML = `${warn.map((w) => `<div class="notice-warn">⚠️ ${esc(w)}</div>`).join('')}
-      <p><b>${r.shopCount}店舗・スタッフ${list.length}人</b>を集計しました（今月来店がなく外した人数 のべ${r.absent}人）。<br>名前の結びつけ：済み ${n(['saved', 'exact'])}人${pairs ? `・対応表 ${n(['pair'])}人` : ''}・候補 ${n(['guess'])}人・まだ ${n(['none'])}人</p>
-      <p class="hint">Salons の担当者名は「店舗名＋呼び名」なので、右の欄で名簿の本人を選んでください（その店舗の人が並びます）。一度保存すると、次の月からは自動で結びつきます。「候補」は異動した人や、対応表で「要確認」の人です。本人か確かめてからチェックを入れてください。</p>
-      <datalist id="to-staff">${active.map((m) => `<option value="${esc(labelOf(m))}">`).join('')}</datalist>
+      <p><b>${r.shopCount}店舗・スタッフ${list.length}人</b>を集計しました（今月来店がなく外した人数 のべ${r.absent}人）。<br>名前の結びつけ：済み ${n(['saved', 'exact'])}人${pairs ? `・対応表 ${n(['pair'])}人` : ''}・候補 ${n(['guess'])}人・まだ ${n(['none'])}人${n(['skip']) ? `・対象外 ${n(['skip'])}人` : ''}</p>
+      <p class="hint">Salons の担当者名は「店舗名＋呼び名」なので、右の欄で名簿の本人を選んでください（その店舗の人が並びます）。一度保存すると、次の月からは自動で結びつきます。「候補」は異動した人や、対応表で「要確認」の人です。本人か確かめてからチェックを入れてください。<b>チェックを入れない人も人数は控えておくので、あとから「担当者の結びつけ」の画面で決められます。</b></p>
+      <datalist id="to-staff">${active.map((m) => `<option value="${esc(staffLabel(m))}">`).join('')}</datalist>
       <div class="table-wrap"><table class="mtable to-table"><thead><tr><th>保存</th><th>Salonsの担当者</th><th>対象</th><th>担当変更・退会</th><th>担当変更率</th><th>カレンダーのスタッフ</th></tr></thead><tbody>
       ${list.map((o, i) => `<tr><td><input type="checkbox" data-to-ok="${i}" ${['saved', 'exact', 'pair'].includes(o.how) ? 'checked' : ''} ${o.m ? '' : 'disabled'} aria-label="${esc(o.name)}を保存"></td>
-        <td class="l"><b>${esc(o.name)}</b> ${o.how === 'guess' ? '<span class="act restore">候補・要確認</span>' : ''}<div class="hint">${esc([...o.shops].slice(0, 2).join('・'))}${o.shops.size > 2 ? ` ほか${o.shops.size - 2}` : ''}</div></td>
+        <td class="l"><b>${esc(o.name)}</b> ${o.how === 'guess' ? '<span class="act restore">候補・要確認</span>' : o.how === 'skip' ? '<span class="act">対象外</span>' : ''}<div class="hint">${esc([...o.shops].slice(0, 2).join('・'))}${o.shops.size > 2 ? ` ほか${o.shops.size - 2}` : ''}</div></td>
         <td>${o.base}人</td><td>${o.lost}人<div class="hint">変更${o.lost - o.quit}・退会${o.quit}</div></td><td><b>${Math.round((o.lost / o.base) * 1000) / 10}%</b></td>
         <td class="l">${pickHtml(o, i)}</td></tr>`).join('')}</tbody></table></div>`;
     $$('[data-to-ok]', md.el).forEach((b) => b.addEventListener('change', count));
@@ -2192,10 +2312,8 @@ function openTurnover(members, onDone) {
     const wire = (b) => b.addEventListener('change', () => {
       const i = Number(b.dataset.toM);
       if (b.value !== 'other') { setM(i, active.find((m) => m.id === Number(b.value))); return; }
-      const inp = document.createElement('input');
-      inp.className = 'input'; inp.placeholder = '名前を入力して選ぶ'; inp.setAttribute('list', 'to-staff'); inp.setAttribute('aria-label', `${list[i].name}の結びつけ先`);
-      inp.addEventListener('change', () => { setM(i, byLabel.get(inp.value)); if (inp.value && !list[i].m) toast('一覧から選んでください', true); });
-      b.replaceWith(inp); setM(i, null); inp.focus();
+      setM(i, null);
+      swapToSearch(b, 'to-staff', `${list[i].name}の結びつけ先`, (v) => { setM(i, byLabel.get(v)); return list[i].m; });
     });
     $$('[data-to-m]', md.el).forEach(wire);
     count();
@@ -2231,17 +2349,21 @@ function openTurnover(members, onDone) {
   picker('#to-p', readPairCsv, '「Salonsの担当者」と「スタッフ」の列が見つかりません', (x) => { pairs = x; });
   picker('#to-l', readQuitCsv, '「会員番号」と「ランク」の列が見つかりません', (x) => { quit = x; });
   q('#to-save').addEventListener('click', async () => {
-    const rows = $$('[data-to-ok]:checked', md.el).map((b) => list[Number(b.dataset.toOk)]);
-    const ids = rows.map((o) => o.m.id), dup = rows.find((o, i) => ids.indexOf(o.m.id) !== i);
-    if (dup) { why(`「${dup.m.name}」さんが2回選ばれています。`, true); return; }
+    const ym = q('#to-ym').value;
+    const on = new Set($$('[data-to-ok]:checked', md.el).map((b) => Number(b.dataset.toOk)));
+    const names = new Set(list.map((o) => nameKey(o.name)));
+    const dup = overlaps([...list.filter((o, i) => on.has(i)).map((o) => ({ id: o.m.id, name: o.name, yms: [ym], fresh: o.how !== 'saved' })),
+      ...links.filter((l) => l.status === 'ok' && l.nums?.[ym] && !names.has(nameKey(l.name))).map((l) => ({ id: l.staff_id, name: l.name, yms: [ym], fresh: false }))]);
+    if (!(await askMerge(dup, active))) return;
     q('#to-save').disabled = true; why('保存しています…');
     try {
-      const r = await api('/api/turnover/import', { method: 'POST', body: { ym: q('#to-ym').value, rows: rows.map((o) => ({ staff_id: o.m.id, salons_name: o.name, base: o.base, lost: o.lost })) } });
+      const r = await api('/api/turnover/import', { method: 'POST', body: { ym, merge: dup.size > 0, rows: list.map((o, i) => ({ staff_id: o.m?.id || null, status: on.has(i) ? 'ok' : o.m ? 'guess' : 'none', salons_name: o.name, shops: [...o.shops].join('／'), base: o.base, lost: o.lost })) } });
       toast(`✅ ${r.saved}人分の担当変更率を保存しました`);
       md.close();
     } catch (err) { count(); why(err.message, true); }
   });
   draw();
+  api('/api/turnover/links').then((x) => { links = x; draw(); }).catch((err) => { q('#to-err').textContent = err.message; });
 }
 
 function openBulkImport(onDone) {
@@ -2355,7 +2477,7 @@ async function adminStaff(body, st = S.staffFilter || (S.staffFilter = { store: 
     <div id="def-list">${defs.map((d) => defRow(d)).join('')}</div>
     <h2 style="margin-top:16px"><span class="em">➕</span>項目を追加</h2>${defRow({ id: '', name: '', unit: '' })}
     <div class="box" style="margin-top:14px"><b>担当変更率</b><p class="hint" style="margin:4px 0 8px">先月担当（レッスン消化）したお客様のうち、今月は別の担当になった方と退会した方の割合です。今月来店しなかった方・休会中の方・体験の方は含めません。Salons Solution のCSVから人数を数えて、スタッフの個人ページに反映します。</p>
-      <button class="btn sm primary" id="turn-import">📥 CSVから取り込む</button></div>
+      <div class="turn-btns"><button class="btn sm primary" id="turn-import">📥 CSVから取り込む</button> <button class="btn sm" id="turn-links">🔗 担当者の結びつけ<span id="turn-left"></span></button></div></div>
   </section>`;
 
   const reload = () => adminStaff(body, st);
@@ -2443,6 +2565,8 @@ async function adminStaff(body, st = S.staffFilter || (S.staffFilter = { store: 
     } catch (err) { toast(err.message, true); }
   }));
   $('#turn-import', body).addEventListener('click', () => openTurnover(list, reload));
+  $('#turn-links', body).addEventListener('click', () => openLinks(list, reload));
+  api('/api/turnover/links').then((ls) => { const n = ls.filter((l) => l.status === 'guess' || l.status === 'none').length, el = $('#turn-left', body); if (n && el) el.textContent = `（残り ${n}人）`; }).catch(() => {});
   $$('[data-def-act]', body).forEach((b) => b.addEventListener('click', async () => {
     const row = b.closest('.def-row');
     const id = row.dataset.id;
