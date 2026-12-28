@@ -2075,6 +2075,8 @@ function readQuitCsv(text) {
   return no < 0 || rank < 0 ? null : rows.slice(1).filter((r) => /退会/.test(r[rank] || '')).map((r) => r[no]).filter(Boolean);
 }
 const isLesson = (r) => /^(チケット|プリペイド)消化$/.test(r.type) && !/指名料|休会費|整体追加|体験|トライアル|初回/.test(r.menu);
+// 「オーナー」の担当者はスタッフではないので、率を出さない（オーナーに代わったお客様は、元のスタッフの担当変更に数える）
+const isOwner = (name) => /オーナー/.test(String(name || '').normalize('NFKC'));
 function calcTurnover(rows, quitNos, ym) {
   const prev = ymAdd(ym, -1);
   const inM = (m) => rows.filter((r) => r.date.slice(0, 7) === m);
@@ -2088,7 +2090,7 @@ function calcTurnover(rows, quitNos, ym) {
   let absent = 0;
   const seen = new Set();
   before.filter(isLesson).forEach((r) => {
-    if (!r.staff) return;
+    if (!r.staff || isOwner(r.staff)) return;
     const k = `${r.staff}|${r.no}`;
     if (!by.has(r.staff)) by.set(r.staff, { name: r.staff, shops: new Set(), base: 0, lost: 0, quit: 0 });
     const o = by.get(r.staff);
@@ -2148,7 +2150,7 @@ function openTurnover(members, onDone) {
       <p class="hint" style="margin:4px 0 0">「集計・分析 → 顧客検索」で、会員ランク「退会」を選び、表示は「簡易顧客表」にして書き出してください（住所や電話番号が入りません）。</p></div>
     <div class="field"><label>③ 担当者の対応表のCSV（任意・最初の月だけ）</label><input class="input" type="file" id="to-p" accept=".csv,text/csv"><div id="to-p-list"></div>
       <p class="hint" style="margin:4px 0 0">Salons の担当者名とスタッフの名前を並べた表です。選ぶと、本人がまとめて入ります。</p></div>
-    <p class="hint">別の担当に変わった方と退会した方を数えます。今月来店しなかった方・休会中の方・体験の方は、計算から外します。<br>CSVはこの画面の中だけで集計します。お客様の名前などは保存されず、スタッフごとの人数だけを保存します。</p>
+    <p class="hint">別の担当に変わった方と退会した方を数えます。今月来店しなかった方・休会中の方・体験の方は、計算から外します。「オーナー」の担当者は一覧に出ません。<br>CSVはこの画面の中だけで集計します。お客様の名前などは保存されず、スタッフごとの人数だけを保存します。</p>
     <div class="err" id="to-err"></div><div id="to-out"></div></div>
     <div class="modal-f"><span class="to-why" id="to-why" role="status"></span><button type="button" class="btn ghost" data-close>閉じる</button><button class="btn pink" id="to-save" disabled>保存する</button></div>`, { wide: true, onClose: onDone });
   const q = (x) => $(x, md.el);
